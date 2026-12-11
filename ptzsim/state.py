@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import asdict, dataclass, field
 from typing import Dict, Optional, Tuple
@@ -82,6 +83,9 @@ def presets_from_json(text: str) -> Dict[int, Preset]:
         presets = {}
         for key, value in items:
             number = int(key)
+            name = value.get("name")
+            if name is not None and not isinstance(name, str):
+                raise ValueError(f"preset {number}: name must be a string")
             if not 0 <= number < PRESET_COUNT:
                 raise ValueError(f"preset {number} out of range 0..{PRESET_COUNT - 1}")
             presets[number] = Preset(
@@ -89,7 +93,7 @@ def presets_from_json(text: str) -> Dict[int, Preset]:
                 tilt=clamp(float(value["tilt"]), TILT_MIN, TILT_MAX),
                 zoom=clamp(float(value["zoom"]), ZOOM_MIN, ZOOM_MAX),
                 focus=clamp(float(value["focus"]), FOCUS_MIN, FOCUS_MAX),
-                name=value.get("name"))
+                name=name)
     except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
         raise ValueError(f"malformed preset file: {exc}") from exc
     return presets
@@ -238,15 +242,26 @@ class CameraState:
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 self.presets = presets_from_json(f.read())
+        # Fail at start-up, not at the first save, when the file cannot be written.
+        directory = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(directory):
+            raise OSError(f"preset file directory {directory} does not exist")
+        if not os.access(directory, os.W_OK) or (os.path.exists(path) and not os.access(path, os.W_OK)):
+            raise OSError(f"preset file {path} is not writable")
         self.preset_file = path
 
     def _write_preset_file(self) -> None:
         if self.preset_file is None:
             return
         tmp = self.preset_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(presets_to_json(self.presets))
-        os.replace(tmp, self.preset_file)  # never leave a half-written file behind
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(presets_to_json(self.presets))
+            os.replace(tmp, self.preset_file)  # never leave a half-written file behind
+        except OSError as err:
+            # The camera keeps the preset (the protocol command succeeded); only the
+            # copy on disk is stale, so report it instead of failing the command.
+            logging.getLogger("ptzsim").error("cannot write preset file %s: %s", self.preset_file, err)
 
     def recall_speed(self, number: int) -> float:
         """Preset drive speed as a fraction of the maximum, from the speed settings."""

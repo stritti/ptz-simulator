@@ -130,6 +130,7 @@ def test_missing_preset_file_starts_empty_and_is_created_on_first_save(tmp_path)
 @pytest.mark.parametrize("content", [
     "not json", '{"presets": []}', '{"presets": {"100": {"pan": 0, "tilt": 0, "zoom": 0, "focus": 0}}}',
     '{"presets": {"1": {"pan": 0}}}',
+    '{"presets": {"1": {"pan": 0, "tilt": 0, "zoom": 0, "focus": 4096, "name": 123}}}',
 ])
 def test_malformed_preset_file_is_rejected(tmp_path, content):
     with pytest.raises(ValueError):
@@ -138,6 +139,24 @@ def test_malformed_preset_file_is_rejected(tmp_path, content):
     path.write_text(content)
     with pytest.raises(SystemExit):  # argparse error before anything starts
         main(["serve", "--preset-file", str(path), "--no-tui"])
+
+
+def test_preset_file_in_a_missing_directory_fails_at_start_up(tmp_path):
+    path = tmp_path / "missing" / "presets.json"
+    with pytest.raises(OSError, match="does not exist"):
+        st.CameraState().use_preset_file(str(path))
+    with pytest.raises(SystemExit):
+        main(["serve", "--preset-file", str(path), "--no-tui"])
+
+
+def test_a_failed_write_keeps_the_preset_and_logs_an_error(tmp_path, caplog):
+    path = tmp_path / "presets.json"
+    s = st.CameraState()
+    s.use_preset_file(str(path))
+    path.mkdir()  # the file can no longer be replaced
+    s.save_preset(0)
+    assert 0 in s.presets
+    assert "cannot write preset file" in caplog.text
 
 
 # ------------------------------------------------------------------- protocols
