@@ -4,6 +4,7 @@
 """Tests for the Pelco-D protocol (7-byte serial frames on the shared camera)."""
 
 import asyncio
+import json
 import os
 
 import pytest
@@ -365,6 +366,56 @@ def test_pelco_d_over_pty(tmp_path):
     ctx, data = asyncio.run(run())
     assert data == bytes([0xFF, 7, 0x00, 0x29])  # 4-byte general response
     assert ctx.state.pan_velocity > 0.0
+
+
+async def _pelco_exchange(link, frame: bytes, wait: float = 0.5) -> bytes:
+    """Write one frame to the Pelco-D pty and collect what comes back within ``wait`` seconds."""
+    fd = os.open(str(link), os.O_RDWR | os.O_NOCTTY)
+    try:
+        os.set_blocking(fd, False)
+        os.write(fd, frame)
+        data = b""
+        for _ in range(int(wait / 0.02)):
+            await asyncio.sleep(0.02)
+            try:
+                data += os.read(fd, 64)
+            except BlockingIOError:
+                pass
+        return data
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="pty needs POSIX")
+def test_pelco_d_over_pty_is_captured(tmp_path):
+    link, capture = tmp_path / "ttyPelcoD", tmp_path / "capture.jsonl"
+    frame = make_frame(1, 0x00, PAN_RIGHT, 0x20, 0x00)
+
+    async def run():
+        async with serve("--pelco-d", str(link), "--capture", str(capture)):
+            return await _pelco_exchange(link, frame, wait=0.2)
+
+    ack = bytes([0xFF, 1, 0x00, frame[-1]])  # general response: request checksum + alarms 0x00
+    assert asyncio.run(run()) == ack
+    records = [json.loads(line) for line in capture.read_text().splitlines()]
+    assert [(r["dir"], r["transport"], r["data"]) for r in records] == [
+        ("rx", "Pelco-D/serial", frame.hex()), ("tx", "Pelco-D/serial", ack.hex())]
+    assert records[0]["replay"] is False  # --script replays VISCA only
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="pty needs POSIX")
+def test_pelco_d_over_pty_honours_fault_injection(tmp_path):
+    link = tmp_path / "ttyPelcoD"
+
+    async def run():
+        async with serve("--pelco-d", str(link), "--loss", "100") as ctx:
+            data = await _pelco_exchange(link, make_frame(1, 0x00, PAN_RIGHT, 0x20, 0x00), wait=0.2)
+            return ctx, data
+
+    ctx, data = asyncio.run(run())
+    assert data == b""  # the general response was dropped
+    assert ctx.faults.dropped == 1
+    assert ctx.state.pan_velocity > 0.0  # the command itself was executed
 
 
 @pytest.mark.skipif(not hasattr(os, "openpty"), reason="pty needs POSIX")

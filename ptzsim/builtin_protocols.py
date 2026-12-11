@@ -101,7 +101,9 @@ class PelcoDSerial(ProtocolPlugin):
         from .pelco import PelcoCamera, split_frames
 
         pelco = PelcoCamera(ctx.camera, address=ctx.args.pelco_d_address)
-        port = PtyPort(pelco, ctx.args.pelco_d or None, split=split_frames)
+        # --script replays VISCA only, so captured Pelco-D requests are marked not replayable
+        port = PtyPort(pelco, ctx.args.pelco_d or None, split=split_frames, label="Pelco-D/serial",
+                       faults=ctx.faults, capture=ctx.capture, replay=False)
         self.servers.append(port)
         return [Endpoint("Pelco-D", f"serial {port.path}")]
 

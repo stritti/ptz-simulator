@@ -157,7 +157,8 @@ the PR is merged; a renamed PR title re-runs the check automatically.
   responder on UDP 3702.
 - `ptzsim/transports.py` — Sony VISCA over IP (UDP 52381), raw VISCA over TCP/UDP, serial
   via pseudo terminal (`PtyPort` takes any `process(packet, send)` handler plus a frame
-  `split`, e.g. VISCA packets or Pelco-D frames).
+  `split`, e.g. VISCA packets or Pelco-D frames, and a transport `label`). Every transport
+  sends through `wrap_send`, so `--capture` and fault injection cover all protocols.
 - `ptzsim/faults.py` — test tooling: fault injection (`--latency`/`--loss`/`--duplicate`/
   `--reorder`/`--disconnect-after`), traffic capture (`--capture`, JSONL) and replay
   (`--script`); `Simulator.wrap_out`/`capture_rx` wire it into every transport, the ONVIF
