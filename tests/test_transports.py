@@ -15,13 +15,8 @@ from ptzsim.display import render
 from ptzsim.transports import (SONY_CONTROL_COMMAND, SONY_CONTROL_REPLY, SONY_HEADER, SONY_VISCA_COMMAND,
                                 SONY_VISCA_INQUIRY, Simulator, SonyViscaIpProtocol, serve_pty, serve_tcp,
                                 serve_udp)
+from ptzsim.testing import free_port
 from ptzsim.visca import ViscaCamera, parse_hex
-
-
-def free_port(kind=socket.SOCK_STREAM):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 async def start(kind, instant=True):
