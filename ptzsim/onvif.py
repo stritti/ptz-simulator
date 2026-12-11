@@ -21,6 +21,7 @@ import re
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 from urllib.parse import parse_qs
 
@@ -39,10 +40,10 @@ from .onvif_ptz import PtzService
 
 # The public API. The services live in onvif_device, onvif_media, onvif_ptz and
 # onvif_imaging, discovery in onvif_discovery, shared pieces in onvif_common.
-__all__ = ["DISCOVERY_PORT", "DiscoveryProtocol", "OnvifCamera", "OnvifFault", "Unauthorized", "find",
-           "focus_from_onvif", "focus_to_onvif", "pan_from_onvif", "pan_to_onvif", "parse_duration", "scope_matches",
-           "serve_discovery", "serve_onvif", "text_of", "tilt_from_onvif", "tilt_to_onvif", "zoom_from_onvif",
-           "zoom_to_onvif"]
+__all__ = ["DISCOVERY_PORT", "DiscoveryProtocol", "HttpReply", "HttpRequest", "OnvifCamera", "OnvifFault",
+           "OnvifHttpServer", "Unauthorized", "find", "focus_from_onvif", "focus_to_onvif", "pan_from_onvif",
+           "pan_to_onvif", "parse_duration", "scope_matches", "serve_discovery", "serve_onvif", "text_of",
+           "tilt_from_onvif", "tilt_to_onvif", "zoom_from_onvif", "zoom_to_onvif"]
 
 
 class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
@@ -196,128 +197,95 @@ class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
             raise OnvifFault("ter:NotAuthorized", "wrong password")
 
 # ------------------------------------------------------------ HTTP server
-async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, capture=None  # noqa: C901
-                       ) -> asyncio.AbstractServer:
-    """Minimal HTTP/1.1 server (keep-alive capable) carrying the SOAP services.
+TEXT = "text/plain; charset=utf-8"
+JSON = "application/json; charset=utf-8"
+SOAP = "application/soap+xml; charset=utf-8"
+HTTP_REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+                405: "Method Not Allowed", 500: "Internal Server Error"}
 
-    ``faults`` (a :class:`ptzsim.faults.FaultInjector`) mangles the HTTP responses
-    like the VISCA transports; ``capture`` (a :class:`ptzsim.faults.TrafficCapture`)
-    logs every request/response.
-    """
 
-    def detailed_health(local_ip: str, local_port: int) -> str:
-        hostname, fqdn = get_hostname_and_fqdn()
-        interfaces = get_all_interfaces_detailed()
-        iface_list = []
-        for iface in sorted(interfaces.values(), key=interface_sort_key):
-            ipv4_addrs = [addr for addr, _ in iface.ipv4_addresses]
-            if ipv4_addrs or iface.ipv6_addresses:
-                iface_list.append({
-                    "name": iface.name,
-                    "ipv4": ipv4_addrs,
-                    "ipv6": iface.ipv6_addresses,
-                })
-        return json.dumps({
-            "status": "ok",
-            "camera": onvif.name,
-            "hostname": hostname,
-            "fqdn": fqdn,
-            "address": local_ip,
-            "port": local_port,
-            "interfaces": iface_list[:10],
-        }) + "\n"
+@dataclass
+class HttpRequest:
+    method: str
+    path: str
+    headers: Dict[str, str]
+    body: bytes
 
-    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:  # noqa: C901
+    @property
+    def close(self) -> bool:
+        return self.headers.get("connection", "").lower() == "close"
+
+
+@dataclass
+class HttpReply:
+    status: int
+    payload: str
+    content_type: str = TEXT
+    extra_headers: str = ""  # complete header lines, each ending in CRLF
+
+    def encode(self, close: bool) -> bytes:
+        data = self.payload.encode()
+        return (f"HTTP/1.1 {self.status} {HTTP_REASONS[self.status]}\r\nContent-Type: {self.content_type}\r\n"
+                f"{self.extra_headers}Content-Length: {len(data)}\r\n"
+                f"Connection: {'close' if close else 'keep-alive'}\r\n\r\n".encode() + data)
+
+
+async def read_request(reader: asyncio.StreamReader) -> Optional[HttpRequest]:
+    """One HTTP/1.1 request, or None when the client closed the connection."""
+    request_line = await reader.readline()
+    if not request_line:
+        return None
+    method, path, _ = request_line.decode("latin-1").split(" ", 2)
+    headers: Dict[str, str] = {}
+    while (line := await reader.readline()) not in (b"\r\n", b"\n", b""):
+        key, _, value = line.decode("latin-1").partition(":")
+        headers[key.strip().lower()] = value.strip()
+    body = await reader.readexactly(int(headers.get("content-length", 0) or 0))
+    return HttpRequest(method, path, headers, body)
+
+
+def detailed_health(name: str, local_ip: str, local_port: int) -> str:
+    """The /health?details=1 answer: hostname and network interfaces (slow lookups, run in an executor)."""
+    hostname, fqdn = get_hostname_and_fqdn()
+    interfaces = get_all_interfaces_detailed()
+    iface_list = []
+    for iface in sorted(interfaces.values(), key=interface_sort_key):
+        ipv4_addrs = [addr for addr, _ in iface.ipv4_addresses]
+        if ipv4_addrs or iface.ipv6_addresses:
+            iface_list.append({"name": iface.name, "ipv4": ipv4_addrs, "ipv6": iface.ipv6_addresses})
+    return json.dumps({
+        "status": "ok",
+        "camera": name,
+        "hostname": hostname,
+        "fqdn": fqdn,
+        "address": local_ip,
+        "port": local_port,
+        "interfaces": iface_list[:10],
+    }) + "\n"
+
+
+class OnvifHttpServer:
+    """Minimal HTTP/1.1 server (keep-alive capable) carrying the SOAP services and /health."""
+
+    def __init__(self, onvif: OnvifCamera, faults=None, capture=None):
+        self.onvif = onvif
+        self.faults = faults
+        self.capture = capture
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         local_ip, local_port = writer.get_extra_info("sockname")[:2]
         peer = writer.get_extra_info("peername")
         peer_name = f"{peer[0]}:{peer[1]}"
+        faults = self.faults
         try:
-            while True:
-                request_line = await reader.readline()
-                if not request_line:
-                    break
-                method, path, _ = request_line.decode("latin-1").split(" ", 2)
-                headers: Dict[str, str] = {}
-                while (line := await reader.readline()) not in (b"\r\n", b"\n", b""):
-                    key, _, value = line.decode("latin-1").partition(":")
-                    headers[key.strip().lower()] = value.strip()
-                body = await reader.readexactly(int(headers.get("content-length", 0) or 0))
-                if capture is not None:
-                    capture.log("rx", "ONVIF", peer_name, body, note=f"{method} {path}")
-                host_header = headers.get("host") or f"{local_ip}:{local_port}"
-
-                extra = ""
-                if method not in ("POST", "GET"):  # Core spec 5.8.2.4, table 5
-                    status, payload = 405, ""
-                    content_type = "text/plain; charset=utf-8"
-                    extra = "Allow: GET, POST\r\n"
-                elif method == "POST":
-                    content_type = "application/soap+xml; charset=utf-8"
-                    try:
-                        status, payload = onvif.handle(body, host_header, headers.get("authorization"),
-                                                       method, path)
-                    except Unauthorized:
-                        status, payload = 401, ""
-                        content_type = "text/plain; charset=utf-8"
-                        extra = f"WWW-Authenticate: {onvif.digest_challenge()}\r\n"
-                else:
-                    health_path, _, query = path.partition("?")
-                    if health_path in ("/health", "/"):
-                        content_type = "application/json; charset=utf-8"
-                        status, health_data = 200, {"status": "ok"}
-                        details = onvif.username is None
-                        params = parse_qs(query, keep_blank_values=True)
-                        request_details = params.get("details") == ["1"]
-                        if "details" in params and not request_details:
-                            status, health_data = 400, {"error": "details must be specified once as 1"}
-                        elif onvif.username is not None and request_details:
-                            if onvif.auth == "wsse":
-                                status, health_data = 403, {
-                                    "error": "Network details require HTTP Digest, disabled in WSSE-only mode",
-                                }
-                            else:
-                                try:
-                                    authorization = headers.get("authorization")
-                                    if not authorization or not authorization.lower().startswith("digest "):
-                                        raise Unauthorized()
-                                    onvif._check_http_digest(authorization, method, path)
-                                except (Unauthorized, OnvifFault):
-                                    status, health_data = 401, {"error": "HTTP Digest authentication required"}
-                                    extra = f"WWW-Authenticate: {onvif.digest_challenge()}\r\n"
-                                else:
-                                    details = True
-                        if status == 200 and details:
-                            payload = await asyncio.get_running_loop().run_in_executor(
-                                None, detailed_health, local_ip, local_port,
-                            )
-                        else:
-                            payload = json.dumps(health_data) + "\n"
-                    else:
-                        # Default response for other GET requests
-                        status = 200
-                        payload = f"ptzsim ONVIF camera '{onvif.name}'\n"
-                        content_type = "text/plain; charset=utf-8"
-                data = payload.encode()
-                reason = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
-                          405: "Method Not Allowed", 500: "Internal Server Error"}[status]
-                close = headers.get("connection", "").lower() == "close"
-                response = (f"HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{extra}"
-                            f"Content-Length: {len(data)}\r\nConnection: {'close' if close else 'keep-alive'}"
-                            f"\r\n\r\n".encode() + data)
-
-                def send_response(_resp: bytes = response, _status: int = status) -> None:
-                    # logged when the reply actually leaves (after loss/delay/duplicate)
-                    if capture is not None:
-                        capture.log("tx", "ONVIF", peer_name, _resp, note=f"HTTP {_status}")
-                    writer.write(_resp)
-
-                if faults is not None:
-                    faults.wrap("ONVIF", peer_name, send_response,
-                                on_disconnect=writer.close)(response)
-                else:
-                    send_response()
+            while (request := await read_request(reader)) is not None:
+                if self.capture is not None:
+                    self.capture.log("rx", "ONVIF", peer_name, request.body,
+                                     note=f"{request.method} {request.path}")
+                reply = await self.reply(request, local_ip, local_port)
+                self._send(writer, peer_name, reply.encode(request.close), reply.status)
                 await writer.drain()
-                if close:
+                if request.close:
                     if faults is not None:
                         # wait only for this connection's delayed replies before closing
                         await faults.wait_link("ONVIF", peer_name)
@@ -333,4 +301,84 @@ async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, cap
                 faults.release("ONVIF", peer_name)  # a reconnect gets a fresh allowance
             writer.close()
 
-    return await asyncio.start_server(handle, host, port)
+    def _send(self, writer: asyncio.StreamWriter, peer_name: str, data: bytes, status: int) -> None:
+        def send_response(resp: bytes = data) -> None:
+            # logged when the reply actually leaves (after loss/delay/duplicate)
+            if self.capture is not None:
+                self.capture.log("tx", "ONVIF", peer_name, resp, note=f"HTTP {status}")
+            writer.write(resp)
+
+        if self.faults is not None:
+            self.faults.wrap("ONVIF", peer_name, send_response, on_disconnect=writer.close)(data)
+        else:
+            send_response()
+
+    async def reply(self, request: HttpRequest, local_ip: str, local_port: int) -> HttpReply:
+        if request.method == "POST":
+            return self._soap(request, local_ip, local_port)
+        if request.method != "GET":  # Core spec 5.8.2.4, table 5
+            return HttpReply(405, "", extra_headers="Allow: GET, POST\r\n")
+        health_path, _, query = request.path.partition("?")
+        if health_path in ("/health", "/"):
+            return await self._health(request, query, local_ip, local_port)
+        return HttpReply(200, f"ptzsim ONVIF camera '{self.onvif.name}'\n")
+
+    def _challenge(self) -> str:
+        return f"WWW-Authenticate: {self.onvif.digest_challenge()}\r\n"
+
+    def _soap(self, request: HttpRequest, local_ip: str, local_port: int) -> HttpReply:
+        host_header = request.headers.get("host") or f"{local_ip}:{local_port}"
+        try:
+            status, payload = self.onvif.handle(request.body, host_header, request.headers.get("authorization"),
+                                                request.method, request.path)
+        except Unauthorized:
+            return HttpReply(401, "", extra_headers=self._challenge())
+        return HttpReply(status, payload, SOAP)
+
+    async def _health(self, request: HttpRequest, query: str, local_ip: str, local_port: int) -> HttpReply:
+        params = parse_qs(query, keep_blank_values=True)
+        if "details" not in params:
+            details = self.onvif.username is None
+        elif params["details"] != ["1"]:
+            return self._json(400, {"error": "details must be specified once as 1"})
+        else:
+            refused = self._refuse_details(request)
+            if refused is not None:
+                return refused
+            details = True
+        if not details:
+            return self._json(200, {"status": "ok"})
+        payload = await asyncio.get_running_loop().run_in_executor(
+            None, detailed_health, self.onvif.name, local_ip, local_port)
+        return HttpReply(200, payload, JSON)
+
+    def _refuse_details(self, request: HttpRequest) -> Optional[HttpReply]:
+        """Network details of a protected camera need HTTP digest; None when they may be shown."""
+        if self.onvif.username is None:
+            return None
+        if self.onvif.auth == "wsse":
+            return self._json(403, {"error": "Network details require HTTP Digest, disabled in WSSE-only mode"})
+        authorization = request.headers.get("authorization")
+        try:
+            if not authorization or not authorization.lower().startswith("digest "):
+                raise Unauthorized()
+            self.onvif._check_http_digest(authorization, request.method, request.path)
+        except (Unauthorized, OnvifFault):
+            return HttpReply(401, json.dumps({"error": "HTTP Digest authentication required"}) + "\n", JSON,
+                             self._challenge())
+        return None
+
+    @staticmethod
+    def _json(status: int, data: dict) -> HttpReply:
+        return HttpReply(status, json.dumps(data) + "\n", JSON)
+
+
+async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, capture=None
+                      ) -> asyncio.AbstractServer:
+    """Start the HTTP server carrying the SOAP services.
+
+    ``faults`` (a :class:`ptzsim.faults.FaultInjector`) mangles the HTTP responses
+    like the VISCA transports; ``capture`` (a :class:`ptzsim.faults.TrafficCapture`)
+    logs every request/response.
+    """
+    return await asyncio.start_server(OnvifHttpServer(onvif, faults, capture).handle, host, port)
