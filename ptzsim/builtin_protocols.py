@@ -3,7 +3,7 @@
 
 """Plugins for the protocols that ship with ptzsim: VISCA, ONVIF and NDI.
 
-The protocol code itself lives in ``transports.py``, ``onvif.py`` and ``ndi.py``;
+The protocol code itself lives in ``transports.py``, ``onvif*.py`` and ``ndi.py``;
 this module only connects it to the plugin interface in ``protocol.py``. The
 registration order is the order of the options in ``--help`` and of the
 endpoints in the dashboard title.

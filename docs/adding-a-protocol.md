@@ -45,7 +45,7 @@ your protocol shows up in the dashboard, in VISCA inquiries and in ONVIF
 
 The camera model keeps positions in VISCA units (pan ±2448, tilt −432…1296,
 zoom 0…0x4000, 14.4 units per degree, limits in `state.py`). Your protocol
-converts its own units to these. `onvif.py` (`pan_from_onvif`, …) and `ndi.py`
+converts its own units to these. `onvif_common.py` (`pan_from_onvif`, …) and `ndi.py`
 show conversions from normalised −1…1 ranges.
 
 ## Step by step

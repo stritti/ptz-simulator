@@ -7,7 +7,8 @@
 import pytest
 
 from ptzsim import state as st
-from ptzsim.onvif import MAX_SCOPES, find, text_of
+from ptzsim.onvif import find, text_of
+from ptzsim.onvif_common import MAX_SCOPES
 
 from onvif_helpers import call, subcodes
 
