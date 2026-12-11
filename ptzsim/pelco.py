@@ -87,7 +87,7 @@ def split_frames(buffer: bytearray) -> List[bytes]:
     candidate with a wrong checksum is discarded byte by byte (only its sync
     byte), so a stray ``0xFF`` cannot swallow a following valid frame.
     """
-    frames = []
+    frames: List[bytes] = []
     while True:
         try:
             start = buffer.index(SYNC)

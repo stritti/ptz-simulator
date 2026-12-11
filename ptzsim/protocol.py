@@ -273,7 +273,7 @@ def _entry_points() -> List[Any]:
         return []
     if hasattr(eps, "select"):  # Python >= 3.10
         return list(eps.select(group=ENTRY_POINT_GROUP))
-    return list(eps.get(ENTRY_POINT_GROUP, ()))  # Python 3.8 / 3.9: a dict
+    return list(eps.get(ENTRY_POINT_GROUP, ()))  # type: ignore[attr-defined]  # Python 3.8 / 3.9: a dict
 
 
 def load() -> None:

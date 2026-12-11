@@ -400,7 +400,7 @@ def test_replay_logs_to_the_capture(tmp_path):
 
     async def run():
         async with serve("--sony", str(free_port(socket.SOCK_DGRAM)), "--capture", str(cap),
-                         "--script", str(script)) as ctx:
+                         "--script", str(script)):
             await asyncio.sleep(0.2)
 
     asyncio.run(run())

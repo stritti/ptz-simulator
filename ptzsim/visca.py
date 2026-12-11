@@ -105,7 +105,7 @@ def encode_nibbles(value: int, count: int = 4) -> bytes:
 
 def split_packets(buffer: bytearray) -> List[bytes]:
     """Remove and return every complete VISCA packet from a stream buffer."""
-    packets = []
+    packets: List[bytes] = []
     while True:
         try:
             end = buffer.index(TERMINATOR)
@@ -198,7 +198,7 @@ class ViscaCamera:
 
     def socket_done(self, socket: Optional[int]) -> bool:
         """True once the command in ``socket`` no longer waits for motion."""
-        axes = self.sockets.get(socket)
+        axes = self.sockets.get(socket) if socket is not None else None
         return axes is None or not self.state.axes_busy(axes)
 
     def _free_socket(self) -> Optional[int]:

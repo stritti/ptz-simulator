@@ -197,8 +197,8 @@ def _get_all_interfaces_fallback() -> Dict[str, InterfaceInfo]:
         main_iface = InterfaceInfo("hostname-resolution")
 
         seen_addrs = set()
-        for family, socktype, proto, canonname, sockaddr in addr_info:
-            addr = sockaddr[0]
+        for family, _socktype, _proto, _canonname, sockaddr in addr_info:
+            addr = str(sockaddr[0])
             if addr not in seen_addrs:
                 seen_addrs.add(addr)
                 if family == socket.AF_INET:
@@ -230,8 +230,8 @@ def _get_network_addresses_fallback(
         try:
             addr_info = socket.getaddrinfo(hostname, None)
             unique_addrs = set()
-            for family, socktype, proto, canonname, sockaddr in addr_info:
-                addr = sockaddr[0]
+            for family, _socktype, _proto, _canonname, sockaddr in addr_info:
+                addr = str(sockaddr[0])
                 if bind_address == "0.0.0.0" or addr == bind_address:
                     if family == socket.AF_INET:
                         unique_addrs.add(addr)

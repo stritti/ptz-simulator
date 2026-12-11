@@ -21,6 +21,8 @@ hand-made venv.
 | `uv run pytest` | Run the test suite |
 | `PTZSIM_ONVIF_CLIENT=1 uv run --group onvif-client pytest` | Also run the test against the real ONVIF client (`onvif-zeep-async`) |
 | `uv run --extra ndi pytest` | Also run the real NDI round trip (needs the NDI runtime) |
+| `uv run --group lint ruff check` | Lint (pyflakes, bugbear, complexity cap 15) |
+| `uv run --group lint mypy` | Type check `ptzsim` |
 | `uv run ptzsim serve --onvif` | Start the simulator with ONVIF enabled |
 | `uv add <pkg>` / `uv add --group dev <pkg>` | Add a dependency; commit `pyproject.toml` and `uv.lock` together |
 
@@ -28,7 +30,13 @@ hand-made venv.
 
 ```sh
 uv run pytest
+uv run --group lint ruff check
+uv run --group lint mypy
 ```
+
+CI runs the same checks. A function that is still too complex carries `# noqa: C901`;
+do not add new ones, split the function instead. `ptzsim.onvif` is excluded from mypy
+(baseline in `pyproject.toml`) until its service mixins declare their attributes.
 
 Run the `onvif-client` variant as well whenever `ptzsim/onvif.py` changes.
 

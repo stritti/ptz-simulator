@@ -20,6 +20,8 @@ from .visca import ViscaCamera
 
 ViewBox = Tuple[int, int, int, int]
 Span = Tuple[int, int, int, str]  # row, column, length, style ("fg[/bg][+bold][+dim]" or a CHROME name)
+LineSpan = Tuple[int, int, str]  # column, length, style within one line
+Line = Tuple[str, List[LineSpan]]  # text and its colours
 
 PRODUCT = "PTZ-Simulator"
 SPEED_LEVELS = 8
@@ -109,7 +111,7 @@ class TuiController:
         return self.camera.state
 
     # ------------------------------------------------------------------ keys
-    def handle_key(self, key: str) -> None:
+    def handle_key(self, key: str) -> None:  # noqa: C901
         if key == "KEY_RESIZE":
             return
         if key in ("PAGEUP", "PAGEDOWN"):
@@ -285,7 +287,7 @@ class TuiController:
                         and width >= DASHBOARD_WIDTH + 2 + MIN_VIEW_COLS
                         and room >= MIN_VIEW_ROWS)
         content_width = DASHBOARD_WIDTH if side_by_side else width
-        content: List[Tuple[str, List[Span]]] = []
+        content: List[Line] = []
         for text, spans in self._content(title, room):
             if len(text) <= content_width:
                 content.append((text, spans))
@@ -341,6 +343,7 @@ class TuiController:
 
     def _status(self, width: int, content_rows: int, room: int, row: int) -> str:
         """A rule between content and legend: feedback left, camera state right."""
+        left_style: Optional[str]
         if self.pending:
             left, left_style = f"{self.pending} preset: press 1-9 | Esc cancel", "bold"
         elif self._message and self.clock() - self._message_at < MESSAGE_SECONDS:
@@ -372,7 +375,7 @@ class TuiController:
         if left_style != "dim":
             self.spans.append((row, 2, len(left), left_style or "plain"))
         col = width - len(right)
-        for index, (text, style) in enumerate(parts):
+        for text, style in parts:
             self.spans.append((row, col, len(text), style or "plain"))
             col += len(text) + 3
         return line
@@ -384,7 +387,7 @@ class TuiController:
             for match in re.finditer(r"\b(MOVE|PRESET|CAMERA|VIEW)\b", line):
                 self.spans.append((start + offset, match.start(), len(match.group()), "dim"))
 
-    def _content(self, title: str, room: int) -> List[Tuple[str, List[Span]]]:
+    def _content(self, title: str, room: int) -> List[Line]:
         """The scrollable lines of the current view, with their colours."""
         if self.help_visible:
             return self._help()
@@ -399,8 +402,8 @@ class TuiController:
             lines = lines[1:]
         return lines
 
-    def _help(self) -> List[Tuple[str, List[Span]]]:
-        lines: List[Tuple[str, List[Span]]] = [("Keyboard commands", [(0, 17, "bold")]), ("", [])]
+    def _help(self) -> List[Line]:
+        lines: List[Line] = [("Keyboard commands", [(0, 17, "bold")]), ("", [])]
         for group, commands in HELP:
             lines.append((group, [(0, len(group), "dim")]))
             for key, description in commands:
@@ -473,10 +476,11 @@ def _legend() -> List[str]:
 SGR_STYLES = {"31": "red", "32": "green"}
 
 
-def _parse_ansi(line: str) -> Tuple[str, List[Span]]:
+def _parse_ansi(line: str) -> Line:
     """Split a line with ANSI colour codes (from ``display``) into text and colour spans."""
     text, spans = "", []
-    colour, flags = None, []
+    colour: Optional[str] = None
+    flags: List[str] = []
     for part in re.split(r"(\x1b\[[0-9;]*m)", line):
         code = re.fullmatch(r"\x1b\[([0-9;]*)m", part)
         if code:

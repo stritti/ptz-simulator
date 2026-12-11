@@ -36,7 +36,6 @@ import hashlib
 import http.client
 import io
 import os
-import re
 import socket
 import sys
 import time
@@ -284,7 +283,7 @@ def fault_code(text: str):
     return None
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901
     parser = argparse.ArgumentParser(description="ONVIF PTZ conformance smoke test")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=80)

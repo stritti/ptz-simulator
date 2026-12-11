@@ -16,7 +16,7 @@ import time
 import pytest
 
 from ptzsim import display, state as st
-from ptzsim.tui import JOG_TIMEOUT, SPEED_LEVELS, TuiController, _draw
+from ptzsim.tui import JOG_TIMEOUT, SPEED_LEVELS, TuiController
 from ptzsim.visca import ViscaCamera
 
 

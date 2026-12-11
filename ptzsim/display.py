@@ -163,10 +163,7 @@ def render_network(title: str, color: bool = True, bind_address: str = "0.0.0.0"
 
 def render_shortcuts(color: bool = True, current_view: str = "camera") -> str:
     """Render the bottom shortcuts bar with active view indicator."""
-    if color:
-        b, d, x = BOLD, DIM, RESET
-    else:
-        b, d, x = "", "", ""
+    b, x = (BOLD, RESET) if color else ("", "")
 
     shortcuts = [
         ("n", "Network", "network"),
@@ -183,7 +180,7 @@ def render_shortcuts(color: bool = True, current_view: str = "camera") -> str:
         else:
             shortcut_items.append(f"{b}{key}{x}:{label}")
 
-    # Center and pad the shortcuts to fill the width
+    # Pad the shortcuts with two spaces on each side
     shortcut_str = "  " + "   ".join(shortcut_items) + "  "
 
     return shortcut_str
@@ -243,7 +240,7 @@ class DashboardState:
             self._current_view = "network" if self._current_view == "camera" else "camera"
 
 
-async def read_keyboard_input(state: DashboardState, loop) -> None:
+async def read_keyboard_input(state: DashboardState, loop) -> None:  # noqa: C901
     """Read keyboard input in a separate thread."""
     try:
         import termios
