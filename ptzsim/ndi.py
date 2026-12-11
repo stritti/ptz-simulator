@@ -326,7 +326,7 @@ class NdiSource:
         self._thread: Optional[threading.Thread] = None
         self.source_name: Optional[str] = None
 
-    def start(self, dispatch: Callable[[Callable[[], None]], None]) -> None:
+    def start(self, dispatch: Callable[[Callable[[], None]], object]) -> None:
         """Start the sender thread. PTZ commands are handed to ``dispatch`` so
         they run on the simulator's event loop."""
         import NDIlib as ndi

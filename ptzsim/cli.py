@@ -20,7 +20,8 @@ from .visca import ViscaCamera, hexdump, parse_hex
 from .network import get_resolved_addresses, format_network_info_for_startup
 
 # Default ports of the port-based plugins, taken from the plugin registry.
-DEFAULT_PORTS = {p.name: p.default_port for p in protocol.plugins() if getattr(p, "default_port", 0)}
+DEFAULT_PORTS = {p.name: p.default_port for p in protocol.plugins()
+                 if issubclass(p, protocol.PortPlugin) and p.default_port}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -53,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _serve(args: argparse.Namespace) -> None:
+async def _serve(args: argparse.Namespace) -> None:  # noqa: C901
     injector, capture = faults.from_args(args)
     camera = ViscaCamera(address=args.address, instant=args.instant)
     if args.preset_file:

@@ -28,6 +28,19 @@ jobs:
       - name: Run tests
         run: uv run --locked pytest
 
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+      - name: ruff
+        run: uv run --locked --only-group lint ruff check
+      - name: mypy
+        run: uv run --locked --group lint mypy
+
   build:
     name: Build release artifacts
     runs-on: ubuntu-latest

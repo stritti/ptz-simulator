@@ -4,7 +4,6 @@
 """Behaviour required by the ONVIF Core and PTZ service specifications (26.06)."""
 
 import asyncio
-import socket
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET

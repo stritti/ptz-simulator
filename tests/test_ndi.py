@@ -213,7 +213,7 @@ def test_missing_attribute_is_rejected(ndi):
 
 # ------------------------------------------------------- scene picture (numpy)
 def test_landmark_bitmap_shapes_and_coverage():
-    np = pytest.importorskip("numpy")
+    pytest.importorskip("numpy")
     from ptzsim import scenery
     from ptzsim.ndi import SUB_X, SUB_Y, _landmark_bitmap
 
@@ -226,7 +226,7 @@ def test_landmark_bitmap_shapes_and_coverage():
 
 
 def test_renderer_draws_sky_ground_and_crosshair():
-    np = pytest.importorskip("numpy")
+    pytest.importorskip("numpy")
     from ptzsim.ndi import SceneRenderer
 
     renderer = SceneRenderer(160, 90)

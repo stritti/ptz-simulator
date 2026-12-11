@@ -980,8 +980,8 @@ class PtzService:
     def _preset_number(self, token: Optional[str]) -> int:
         try:
             number = int(token)
-        except (TypeError, ValueError):
-            raise invalid_arg("ter:NoToken", f"unknown preset {token}")
+        except (TypeError, ValueError) as err:
+            raise invalid_arg("ter:NoToken", f"unknown preset {token}") from err
         if not 0 <= number < st.PRESET_COUNT:
             raise invalid_arg("ter:NoToken", f"unknown preset {token}")
         return number
@@ -1108,8 +1108,8 @@ class ImagingService:
             return None
         try:
             return float(text)
-        except ValueError:
-            raise OnvifFault("ter:InvalidArgVal", f"bad focus {tag} {text!r}")
+        except ValueError as err:
+            raise OnvifFault("ter:InvalidArgVal", f"bad focus {tag} {text!r}") from err
 
     @staticmethod
     def _check_focus_range(value: float, low: float, high: float, what: str) -> None:
@@ -1373,7 +1373,7 @@ class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
         if not self.profile_configs["ptz"]:
             raise invalid_arg("ter:NoPTZProfile", "profile has no PTZ configuration")
 # ------------------------------------------------------------ HTTP server
-async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, capture=None
+async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, capture=None  # noqa: C901
                        ) -> asyncio.AbstractServer:
     """Minimal HTTP/1.1 server (keep-alive capable) carrying the SOAP services.
 
@@ -1404,7 +1404,7 @@ async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, cap
             "interfaces": iface_list[:10],
         }) + "\n"
 
-    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:  # noqa: C901
         local_ip, local_port = writer.get_extra_info("sockname")[:2]
         peer = writer.get_extra_info("peername")
         peer_name = f"{peer[0]}:{peer[1]}"

@@ -80,10 +80,12 @@ def _picture(s: st.CameraState, cols: int, rows: int) -> Tuple[List[str], Styles
     landmarks = scenery.visible(s.pan_degrees - (cx + 1) * dx, s.pan_degrees + (cols - cx) * dx,
                                 s.tilt_degrees - (rows - cy) * dy, s.tilt_degrees + (cy + 1) * dy)
 
-    grid, styles = [], []
+    grid: List[List[str]] = []
+    styles: Styles = []
     for r in range(rows):
         el = s.tilt_degrees - (r - cy) * dy
-        row, style = [], []
+        row: List[str] = []
+        style: List[Optional[str]] = []
         in_row = [lm for lm in landmarks if lm.el <= el <= lm.top]
         for c in range(cols):
             az = s.pan_degrees + (c - cx) * dx

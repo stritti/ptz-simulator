@@ -10,7 +10,7 @@ import logging
 import os
 import struct
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .visca import ViscaCamera, hexdump, split_packets
 
@@ -174,8 +174,8 @@ class UdpProtocol(asyncio.DatagramProtocol):
         self.sim = sim
         self.transport: Optional[asyncio.DatagramTransport] = None
         # One wrapped sender per controller, so --disconnect-after counts per peer.
-        self._sends = {}
-        self._ignored = set()  # peers "disconnected" by --disconnect-after
+        self._sends: Dict[Any, Send] = {}
+        self._ignored: Set[Any] = set()  # peers "disconnected" by --disconnect-after
 
     def connection_made(self, transport) -> None:
         self.transport = transport
@@ -186,15 +186,19 @@ class UdpProtocol(asyncio.DatagramProtocol):
 
     def _send_for(self, addr) -> Send:
         peer = self._peer(addr)
-        raw = lambda reply, a=addr: self.transport.sendto(reply, a)
+        # set in connection_made, before the first datagram arrives
+        raw = lambda reply, a=addr: self.transport.sendto(reply, a)  # type: ignore[union-attr]
         if self.sim.faults is None:
             # no per-peer state needed: do not retain a sender per client socket
             return self.sim.wrap_out(self.transport_label, peer, raw)
         if addr not in self._sends:
             if len(self._sends) >= MAX_CACHED_SENDERS:
                 self._sends.pop(next(iter(self._sends)))  # evict the oldest peer
-            self._sends[addr] = self.sim.wrap_out(
-                self.transport_label, peer, raw, on_disconnect=lambda a=addr: self._ignored.add(a))
+
+            def ignore_peer(a=addr) -> None:
+                self._ignored.add(a)
+
+            self._sends[addr] = self.sim.wrap_out(self.transport_label, peer, raw, on_disconnect=ignore_peer)
         return self._sends[addr]
 
 
@@ -217,7 +221,7 @@ class SonyViscaIpProtocol(UdpProtocol):
     def __init__(self, sim: Simulator):
         super().__init__(sim)
         # Last sequence number per controller; a repeat is not executed again.
-        self._last_sequence = {}
+        self._last_sequence: Dict[Any, int] = {}
 
     def _reply(self, addr, payload_type: int, sequence: int, payload: bytes) -> None:
         header = SONY_HEADER.pack(payload_type, len(payload), sequence)
@@ -332,6 +336,9 @@ class PtyPort:
         self.split = split
         self._buffer = bytearray()
         self._loop = asyncio.get_running_loop()
+        def write(reply: bytes) -> None:
+            os.write(self.master, reply)
+
         wrap_out = getattr(sim, "wrap_out", None)
         if wrap_out is not None:
             # --disconnect-after closes the endpoint shortly after the allowed replies
@@ -339,10 +346,9 @@ class PtyPort:
             # so the client reads the replies and then sees EOF like on a pulled cable
             def hangup() -> None:
                 self._loop.call_later(0.1, self.close)
-            self._send: Send = wrap_out("VISCA/serial", None, lambda reply: os.write(self.master, reply),
-                                        on_disconnect=hangup)
+            self._send: Send = wrap_out("VISCA/serial", None, write, on_disconnect=hangup)
         else:  # e.g. a PelcoCamera without fault injection
-            self._send = lambda reply: os.write(self.master, reply)
+            self._send = write
         self._loop.add_reader(master, self._readable)
 
     def _readable(self) -> None:

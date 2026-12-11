@@ -11,10 +11,14 @@ endpoints in the dashboard title.
 
 from __future__ import annotations
 
-from typing import List
+from typing import TYPE_CHECKING, List, Optional
 
 from .protocol import BindError, Endpoint, PortPlugin, ProtocolPlugin, ServeContext, register
 from .transports import PtyPort, serve_tcp, serve_udp
+
+if TYPE_CHECKING:  # optional parts, imported only when their plugin starts
+    from .ndi import NdiSource
+    from .onvif import OnvifCamera
 
 
 @register
@@ -112,7 +116,7 @@ class Onvif(PortPlugin):
     def __init__(self) -> None:
         super().__init__()
         self.discovery = None
-        self.onvif = None  # the OnvifCamera, for --script replay of ONVIF captures
+        self.onvif: Optional[OnvifCamera] = None  # the OnvifCamera, for --script replay of ONVIF captures
 
     @classmethod
     def add_options(cls, group) -> None:
@@ -162,7 +166,7 @@ class Ndi(ProtocolPlugin):
 
     def __init__(self) -> None:
         super().__init__()
-        self.source = None
+        self.source: Optional[NdiSource] = None
 
     @classmethod
     def add_arguments(cls, group) -> None:

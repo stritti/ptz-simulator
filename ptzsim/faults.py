@@ -308,7 +308,7 @@ def parse_script(path: str) -> List[Tuple[float, str, bytes]]:
                 try:
                     record = json.loads(line)
                 except ValueError as err:
-                    raise ValueError(f"{path}:{lineno}: bad JSONL line: {err}")
+                    raise ValueError(f"{path}:{lineno}: bad JSONL line: {err}") from err
                 if record.get("dir") == "rx" and record.get("data") and record.get("replay", True):
                     transport = record.get("transport", "VISCA")
                     entries.append((float(record["t"]), transport, bytes.fromhex(record["data"])))
@@ -318,12 +318,12 @@ def parse_script(path: str) -> List[Tuple[float, str, bytes]]:
                 raise ValueError(f"{path}:{lineno}: expected '<seconds> <hex packet>', got {line!r}")
             try:
                 at = float(parts[0])
-            except ValueError:
-                raise ValueError(f"{path}:{lineno}: bad timestamp {parts[0]!r}")
+            except ValueError as err:
+                raise ValueError(f"{path}:{lineno}: bad timestamp {parts[0]!r}") from err
             try:
                 packet = parse_hex(parts[1])
             except ValueError as err:
-                raise ValueError(f"{path}:{lineno}: bad packet: {err}")
+                raise ValueError(f"{path}:{lineno}: bad packet: {err}") from err
             entries.append((at, "script", packet))
     return entries
 

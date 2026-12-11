@@ -179,7 +179,7 @@ class CameraState:
         self.pan_velocity = pan_dir * pan_speed * PAN_TILT_UNITS_PER_SPEED_STEP
         self.tilt_velocity = tilt_dir * tilt_speed * PAN_TILT_UNITS_PER_SPEED_STEP
 
-    def move_pan_tilt_to(self, pan: float, tilt: float, pan_speed: int, tilt_speed: int) -> None:
+    def move_pan_tilt_to(self, pan: float, tilt: float, pan_speed: float, tilt_speed: float) -> None:
         self.pan_velocity = self.tilt_velocity = 0.0
         self.pan_target = (clamp(pan, PAN_MIN, PAN_MAX), pan_speed * PAN_TILT_UNITS_PER_SPEED_STEP)
         self.tilt_target = (clamp(tilt, TILT_MIN, TILT_MAX), tilt_speed * PAN_TILT_UNITS_PER_SPEED_STEP)
