@@ -239,3 +239,11 @@ def test_stream_uri_is_valid_indefinitely(onvif):
     assert text_of(uri, "Uri").startswith("rtsp://127.0.0.1")
     assert text_of(uri, "InvalidAfterConnect") == "false" and text_of(uri, "InvalidAfterReboot") == "false"
     assert text_of(uri, "Timeout") == "PT0S"
+
+
+@pytest.mark.parametrize("requested, stored", [("0", "1"), ("2048", "2048"), ("99999999", str(1 << 20))])
+def test_out_of_range_bitrate_limit_is_adapted_not_rejected(onvif, requested, stored):
+    """5.5.5: "A device shall adapt an out of range BitrateLimit instead of returning a fault." """
+    status, _ = set_encoder(onvif, f"<tt:RateControl><tt:BitrateLimit>{requested}</tt:BitrateLimit></tt:RateControl>")
+    assert status == 200
+    assert text_of(get_encoder(onvif), "RateControl", "BitrateLimit") == stored

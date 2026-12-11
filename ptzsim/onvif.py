@@ -73,6 +73,7 @@ VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FRAMERATE = 640, 360, 25
 ENCODER_RESOLUTIONS = ((640, 360), (320, 180))
 ENCODER_QUALITY_RANGE = (0, 10)
 ENCODER_GOV_RANGE = (1, 250)
+ENCODER_BITRATE_RANGE = (1, 1 << 20)  # kbit/s; out-of-range limits are clamped (Media 5.5.5)
 ENCODER_H264_PROFILES = ("Baseline", "Main", "High")
 MAX_SCOPES = 32
 WB_ONVIF_UNIT = 128  # ONVIF gain 1.0 is VISCA 0x80
@@ -617,8 +618,11 @@ class MediaService:
             if (width, height) not in ENCODER_RESOLUTIONS:
                 raise invalid_arg("ter:ConfigModify", f"resolution {width}x{height} not supported")
             new["width"], new["height"] = width, height
+        if bitrate is not None:
+            # 5.5.5: "A device shall adapt an out of range BitrateLimit instead of returning a fault."
+            new["bitrate"] = int(st.clamp(bitrate, *ENCODER_BITRATE_RANGE))
         checks = (("quality", quality, ENCODER_QUALITY_RANGE), ("framerate", framerate, (1, VIDEO_FRAMERATE)),
-                  ("bitrate", bitrate, (1, 1 << 20)), ("gov", gov, ENCODER_GOV_RANGE))
+                  ("gov", gov, ENCODER_GOV_RANGE))
         for key, value, (low, high) in checks:
             if value is not None:
                 if not low <= value <= high:
