@@ -16,7 +16,7 @@ import time
 from typing import Dict, List, Optional
 
 from . import state as st
-from .visca import ViscaCamera, hexdump
+from .camera import SimulatedCamera, hexdump
 from .network import format_client_address, get_all_interfaces_detailed, get_hostname_and_fqdn, interface_sort_key
 
 log = logging.getLogger("ptzsim")
@@ -36,7 +36,7 @@ def bar(value: float, low: float, high: float, width: int = 30, center: bool = F
     return "[" + "".join(cells) + "]"
 
 
-def render_camera(camera: ViscaCamera, title: str, color: bool = True, log_lines: int = 10) -> str:
+def render_camera(camera: SimulatedCamera, title: str, color: bool = True, log_lines: int = 10) -> str:
     """Render the main camera control view."""
     s = camera.state
     g, r, d, b, x = (GREEN, RED, DIM, BOLD, RESET) if color else ("",) * 5
@@ -92,7 +92,7 @@ LOG_SOURCE_WIDTH = 7  # "Pelco-D"
 LOG_DESCRIPTION_WIDTH = 32
 
 
-def _error_count(camera: ViscaCamera) -> str:
+def _error_count(camera: SimulatedCamera) -> str:
     errors = len(camera.errors)
     return f"{errors}+" if errors == camera.errors.maxlen else str(errors)
 
@@ -186,7 +186,7 @@ def render_shortcuts(color: bool = True, current_view: str = "camera") -> str:
     return shortcut_str
 
 
-def render(camera: ViscaCamera, title: str, color: bool = True, log_lines: int = 10,
+def render(camera: SimulatedCamera, title: str, color: bool = True, log_lines: int = 10,
           bind_address: str = "0.0.0.0", ports: Optional[Dict[str, int]] = None,
           view: str = "camera", notice: Optional[str] = None) -> str:
     """Render the appropriate view based on the current view mode."""
@@ -298,7 +298,7 @@ async def read_keyboard_input(state: DashboardState, loop) -> None:  # noqa: C90
         reader_thread.join()
 
 
-async def dashboard(camera: ViscaCamera, title: str, interval: float = 0.1,
+async def dashboard(camera: SimulatedCamera, title: str, interval: float = 0.1,
                   bind_address: str = "0.0.0.0", ports: Optional[Dict[str, int]] = None,
                   notice: Optional[str] = None) -> None:
     out = sys.stdout
@@ -329,7 +329,7 @@ async def dashboard(camera: ViscaCamera, title: str, interval: float = 0.1,
         out.flush()
 
 
-async def log_printer(camera: ViscaCamera, interval: float = 0.1,
+async def log_printer(camera: SimulatedCamera, interval: float = 0.1,
                      bind_address: str = "0.0.0.0", ports: Optional[Dict[str, int]] = None) -> None:
     """Plain line output for non-interactive use (``--no-tui``)."""
     seen = 0

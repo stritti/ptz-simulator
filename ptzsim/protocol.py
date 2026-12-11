@@ -28,6 +28,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Type
 
+from .camera import SimulatedCamera
 from .state import CameraState
 
 log = logging.getLogger("ptzsim")
@@ -77,7 +78,7 @@ class BindError(OSError):
 class ServeContext:
     """What a plugin gets when it is started.
 
-    ``camera`` is the :class:`ptzsim.visca.ViscaCamera` that every protocol
+    ``camera`` is the :class:`ptzsim.camera.SimulatedCamera` that every protocol
     shares: ``camera.state`` is the camera model (:class:`ptzsim.state.CameraState`,
     VISCA units), ``camera.record(label, text, ok)`` adds a line to the command
     log and ``camera.instant`` tells whether moves jump to their target.
@@ -85,7 +86,8 @@ class ServeContext:
     and accepts raw VISCA packets via ``simulator.process(packet, send)``.
     """
 
-    def __init__(self, camera, simulator, args: argparse.Namespace, faults=None, capture=None):
+    def __init__(self, camera: SimulatedCamera, simulator, args: argparse.Namespace, faults=None,
+                 capture=None):
         self.camera = camera
         self.simulator = simulator
         self.args = args

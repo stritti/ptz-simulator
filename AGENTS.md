@@ -140,10 +140,14 @@ the PR is merged; a renamed PR title re-runs the check automatically.
   commands from the command log) and `assert_at_preset` / `preset_position` (presets).
   Presets store the exact, unrounded position; `--preset-file` persists them as JSON
   (`CameraState.use_preset_file`).
-- `ptzsim/visca.py` — `ViscaCamera`: VISCA command parser on top of `CameraState`; the
-  other protocols drive the same `ViscaCamera` instance.
+- `ptzsim/camera.py` — `SimulatedCamera`: the one camera all protocols share (its
+  `CameraState`, the command log with `record()`, `instant`, the device address shown
+  on the dashboard). Protocol adapters get it and never depend on each other.
+- `ptzsim/visca.py` — `ViscaCamera`: VISCA command parser (sockets, replies) for a
+  `SimulatedCamera`. `ViscaCamera()` alone creates its own camera and exposes its
+  `state`, `log`, `record()` etc., so it still works standalone in tests and tools.
 - `ptzsim/pelco.py` — `PelcoCamera`: Pelco-D parser (7-byte frames with checksum, ACK
-  replies) driving the same `ViscaCamera`; used by the `--pelco-d` plugin.
+  replies) for the same `SimulatedCamera`; used by the `--pelco-d` plugin.
 - `ptzsim/onvif.py` — `OnvifCamera`: SOAP over HTTP (Device, Media, PTZ services,
   WS-Security digest auth) and the WS-Discovery responder on UDP 3702. Converts between
   VISCA units and the ONVIF generic spaces (pan/tilt −1…1, zoom 0…1).

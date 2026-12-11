@@ -17,7 +17,7 @@ from typing import Callable, List, Optional, Tuple
 from . import state as st
 from .display import render_camera, render_network
 from .viewfinder import CELL_ASPECT, Styles, framed_picture
-from .visca import ViscaCamera
+from .camera import SimulatedCamera
 
 ViewBox = Tuple[int, int, int, int]
 Span = Tuple[int, int, int, str]  # row, column, length, style ("fg[/bg][+bold][+dim]" or a CHROME name)
@@ -120,7 +120,7 @@ CHROME = {"accent": "black/cyan+bold", "key": "cyan+bold", "plain": ""}
 class TuiController:
     """Turns key presses into camera actions. Independent of curses, so it is testable."""
 
-    def __init__(self, camera: ViscaCamera, clock: Callable[[], float] = time.monotonic,
+    def __init__(self, camera: SimulatedCamera, clock: Callable[[], float] = time.monotonic,
                  bind_address: str = "0.0.0.0"):
         self.camera = camera
         self.bind_address = bind_address  # --host, for the network view's client address
@@ -621,7 +621,7 @@ def _mouse_click() -> Optional[Tuple[int, int]]:
     return (x, y) if bstate & clicks else None
 
 
-async def interactive(camera: ViscaCamera, title: str, interval: float = 0.05,
+async def interactive(camera: SimulatedCamera, title: str, interval: float = 0.05,
                       bind_address: str = "0.0.0.0") -> None:
     """Run the interactive UI until the user presses q (needs a terminal with curses)."""
     import curses

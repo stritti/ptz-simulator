@@ -27,7 +27,7 @@ from typing import Callable, Optional
 from . import scenery
 from . import state as st
 from .onvif import tilt_from_onvif
-from .visca import ViscaCamera
+from .camera import SimulatedCamera
 
 log = logging.getLogger("ptzsim")
 
@@ -41,7 +41,7 @@ PRESET_RANGE = range(0, 100)  # NDI SDK: "The preset number is in the range 0 to
 class NdiPtzController:
     """Applies NDI PTZ metadata messages to the simulated camera."""
 
-    def __init__(self, camera: ViscaCamera):
+    def __init__(self, camera: SimulatedCamera):
         self.camera = camera
 
     @property
@@ -311,7 +311,7 @@ class SceneRenderer:
 class NdiSource:
     """Publishes the camera as an NDI source and executes received PTZ commands."""
 
-    def __init__(self, camera: ViscaCamera, name: str, fps: int = 25,
+    def __init__(self, camera: SimulatedCamera, name: str, fps: int = 25,
                  width: int = 640, height: int = 360):
         try:
             import NDIlib  # noqa: F401  (ndi-python)
@@ -374,7 +374,7 @@ class NdiSource:
             ndi.send_destroy(sender)
 
 
-def start_ndi(camera: ViscaCamera, name: str, fps: int = 25) -> NdiSource:
+def start_ndi(camera: SimulatedCamera, name: str, fps: int = 25) -> NdiSource:
     loop = asyncio.get_running_loop()
     source = NdiSource(camera, name, fps)
     source.start(loop.call_soon_threadsafe)
