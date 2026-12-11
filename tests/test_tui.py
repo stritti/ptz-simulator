@@ -982,3 +982,17 @@ def test_interactive_without_mouse_support_still_runs(monkeypatch):
     monkeypatch.setitem(sys.modules, "curses", mod)
     asyncio.run(tui_mod.interactive(ViscaCamera(), "t", interval=0.01))
     assert ("keypad", False) in mod._screen.calls
+
+
+def test_every_command_has_a_handler_and_no_key_is_bound_twice():
+    for command in tui_mod.COMMANDS:
+        if command.keys:
+            assert callable(getattr(TuiController, f"_cmd_{command.name}", None)), command.name
+    assert len(tui_mod.KEY_COMMANDS) == sum(len(c.keys) for c in tui_mod.COMMANDS)
+
+
+def test_help_page_and_legend_come_from_the_command_table():
+    help_keys = {key for _, commands in tui_mod.HELP for key, _ in commands}
+    legend_keys = {key for _, rows in tui_mod.LEGEND for row in rows for key, _ in row}
+    assert help_keys == {c.help_keys for c in tui_mod.COMMANDS if c.help_keys}
+    assert legend_keys == {c.legend for c in tui_mod.COMMANDS if c.legend}

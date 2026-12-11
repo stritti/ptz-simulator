@@ -11,6 +11,7 @@ import re
 import sys
 import textwrap
 import time
+from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
 from . import state as st
@@ -44,36 +45,69 @@ PAN_TILT_KEYS = {
 ZOOM_KEYS = {"+": 1, "=": 1, "-": -1}
 # "," and "." need no Shift or AltGr on German and US keyboards; "[" and "]" still work.
 SPEED_KEYS = {",": -1, ".": 1, "[": -1, "]": 1}
+PRESET_KEYS = tuple("123456789")
 
 TABS = [("c", "Camera", "camera"), ("n", "Network", "network"), ("?", "Help", "help")]
 
-# The help page, grouped like the key legend.
-HELP = [
-    ("MOVE", [("Arrows/WASD", "pan/tilt while held"), ("+/-", "zoom tele/wide while held"),
-              ("Space", "stop all movement"), (", / .", "speed down/up ([ / ] also work)"),
-              ("h", "home position")]),
-    ("PRESET", [("1-9", "recall preset"), ("P then 1-9", "save preset"),
-                ("C then 1-9", "clear preset")]),
-    ("CAMERA", [("f", "toggle autofocus"), ("b", "one-push white balance"),
-                ("o", "power on/standby")]),
-    ("VIEW", [("c / n", "camera / network view"), ("PgUp/PgDn", "scroll content"),
-              ("? / Esc", "open/close help; cancel preset"),
-              ("Mouse", "click the view tabs and single-key shortcuts"), ("q", "quit simulator")]),
-]
-COMMANDS = [command for _, commands in HELP for command in commands]
 
-LEGEND = [
-    ("MOVE", [[("[Arrows/WASD]", "Pan/Tilt")],
-              [("[+/-]", "Zoom"), ("[h]", "Home")],
-              [("[Space]", "Stop"), ("[,/.]", "Speed")]]),
-    ("PRESET", [[("[1-9]", "Recall")], [("[P then 1-9]", "Save")],
-                [("[C then 1-9]", "Clear")]]),
-    ("CAMERA", [[("[f]", "Autofocus")], [("[b]", "White balance")],
-                [("[o]", "Power")]]),
-    ("VIEW", [[("[c]", "Camera")], [("[n]", "Network"), ("[?]", "Help")],
-              [("[PgUp/PgDn]", "Scroll"), ("[q]", "Quit")]]),
-]
-# For terminals narrower than the full legend.
+@dataclass(frozen=True)
+class Command:
+    """One keyboard command: the keys that trigger it and how help and legend show it.
+
+    This table is the only place that names keys; the key handling, the help page
+    and the footer legend are all built from it.
+    """
+
+    name: str  # handler: TuiController._cmd_<name>
+    group: str  # MOVE, PRESET, CAMERA or VIEW
+    keys: Tuple[str, ...]  # key names as the terminal reports them
+    legend: str = ""  # footer: key label, e.g. "[+/-]"; empty = not in the footer
+    action: str = ""  # footer: short action, e.g. "Zoom"
+    help_keys: str = ""  # help page: key label; empty = not on the help page
+    help: str = ""  # help page: description
+    in_help: bool = False  # also works while the help page is open
+
+
+COMMANDS = (
+    Command("pan_tilt", "MOVE", tuple(PAN_TILT_KEYS), "[Arrows/WASD]", "Pan/Tilt",
+            "Arrows/WASD", "pan/tilt while held"),
+    Command("zoom", "MOVE", tuple(ZOOM_KEYS), "[+/-]", "Zoom", "+/-", "zoom tele/wide while held"),
+    Command("stop", "MOVE", (" ",), "[Space]", "Stop", "Space", "stop all movement", in_help=True),
+    Command("speed", "MOVE", tuple(SPEED_KEYS), "[,/.]", "Speed",
+            ", / .", "speed down/up ([ / ] also work)"),
+    Command("home", "MOVE", ("h",), "[h]", "Home", "h", "home position"),
+    Command("recall", "PRESET", PRESET_KEYS, "[1-9]", "Recall", "1-9", "recall preset"),
+    Command("save", "PRESET", ("P",), "[P then 1-9]", "Save", "P then 1-9", "save preset"),
+    Command("clear", "PRESET", ("C",), "[C then 1-9]", "Clear", "C then 1-9", "clear preset"),
+    Command("autofocus", "CAMERA", ("f",), "[f]", "Autofocus", "f", "toggle autofocus"),
+    Command("white_balance", "CAMERA", ("b",), "[b]", "White balance", "b", "one-push white balance"),
+    Command("power", "CAMERA", ("o",), "[o]", "Power", "o", "power on/standby"),
+    Command("camera_view", "VIEW", ("c",), "[c]", "Camera", "c / n", "camera / network view", in_help=True),
+    Command("network_view", "VIEW", ("n",), "[n]", "Network", in_help=True),
+    Command("scroll", "VIEW", ("PAGEUP", "PAGEDOWN"), "[PgUp/PgDn]", "Scroll", "PgUp/PgDn", "scroll content"),
+    Command("help", "VIEW", ("?", "ESC"), "[?]", "Help", "? / Esc", "open/close help; cancel preset"),
+    Command("mouse", "VIEW", (), help_keys="Mouse", help="click the view tabs and single-key shortcuts"),
+    Command("quit", "VIEW", ("q", "Q"), "[q]", "Quit", "q", "quit simulator", in_help=True),
+)
+_BY_NAME = {command.name: command for command in COMMANDS}
+KEY_COMMANDS = {key: command for command in COMMANDS for key in command.keys}
+GROUPS = ("MOVE", "PRESET", "CAMERA", "VIEW")
+
+# The help page, grouped like the key legend.
+HELP = [(group, [(c.help_keys, c.help) for c in COMMANDS if c.group == group and c.help_keys])
+        for group in GROUPS]
+
+# Arrangement of the full footer legend: per group, rows of one or two commands.
+LEGEND_ROWS = {
+    "MOVE": [["pan_tilt"], ["zoom", "home"], ["stop", "speed"]],
+    "PRESET": [["recall"], ["save"], ["clear"]],
+    "CAMERA": [["autofocus"], ["white_balance"], ["power"]],
+    "VIEW": [["camera_view"], ["network_view", "help"], ["scroll", "quit"]],
+}
+LEGEND = [(group, [[(_BY_NAME[name].legend, _BY_NAME[name].action) for name in row]
+                   for row in LEGEND_ROWS[group]])
+          for group in GROUPS]
+# For terminals narrower than the full legend: an abbreviated, hand-written form.
 MEDIUM_LEGEND = [
     "[Arrows/WASD] Pan/Tilt  [+/-] Zoom  [Space] Stop  [,/.] Speed  [h] Home",
     "[1-9] Preset  [P/C 1-9] Save/Clear  [PgUp/PgDn] Scroll  [?] Help  [q] Quit",
@@ -111,70 +145,90 @@ class TuiController:
         return self.camera.state
 
     # ------------------------------------------------------------------ keys
-    def handle_key(self, key: str) -> None:  # noqa: C901
-        if key == "KEY_RESIZE":
+    def handle_key(self, key: str) -> None:
+        """Run the command bound to ``key`` (see :data:`COMMANDS`)."""
+        command = KEY_COMMANDS.get(key)
+        if command is not None and command.name in ("scroll", "help"):
+            getattr(self, f"_cmd_{command.name}")(key)  # work in every mode
             return
-        if key in ("PAGEUP", "PAGEDOWN"):
-            step = self._page_rows if key == "PAGEDOWN" else -self._page_rows
-            self.scroll = max(0, self.scroll + step)
+        if key == "KEY_RESIZE" or (self.help_visible and not (command and command.in_help)):
             return
-        if key in ("?", "ESC"):
-            if self.pending:
-                self.pending = None
-                self.message = "preset action cancelled"
-            if key == "?" or self.help_visible:
-                self.help_visible = not self.help_visible
-                self.scroll = 0
-            return
-        if self.help_visible and key not in ("c", "n", "q", "Q", " "):
-            return
-        if self.pending and key.isdigit() and key != "0":
+        if self.pending and key in PRESET_KEYS:
             self._preset_action(self.pending, int(key) - 1)
             self.pending = None
             return
-        self.pending = None
-        if key in PAN_TILT_KEYS:
-            self._jog_pan_tilt(*PAN_TILT_KEYS[key])
-        elif key in ZOOM_KEYS:
-            self._jog_zoom(ZOOM_KEYS[key])
-        elif key == " ":
-            self.stop()
-        elif key in SPEED_KEYS:
-            step = SPEED_KEYS[key]
-            self.speed = int(st.clamp(self.speed + step, 1, SPEED_LEVELS))
-            self.message = f"speed {self.speed}/{SPEED_LEVELS}"
-        elif key == "h":
-            self.state.home()
-            self._finish_if_instant()
-            self._record("home")
-        elif key.isdigit() and key != "0":
-            self._preset_action("recall", int(key) - 1)
-        elif key == "P":
-            self.pending, self.message = "save", "save preset: press 1-9"
-        elif key == "C":
-            self.pending, self.message = "clear", "clear preset: press 1-9"
-        elif key == "b":
-            if self._powered():
-                self.state.one_push_white_balance()
-                self._record("one push white balance")
-        elif key == "f":
-            self.state.autofocus = not self.state.autofocus
-            self._record(f"autofocus {'on' if self.state.autofocus else 'off'}")
-        elif key == "o":
-            self.state.power = not self.state.power
-            if not self.state.power:
-                self.state.stop_all()
-            self._record(f"power {'on' if self.state.power else 'standby'}")
-        elif key == "n":
-            if self.current_view != "network" or self.help_visible:
-                self.scroll = 0
-            self.current_view, self.help_visible = "network", False
-        elif key == "c":
-            if self.current_view != "camera" or self.help_visible:
-                self.scroll = 0
-            self.current_view, self.help_visible = "camera", False
-        elif key in ("q", "Q"):
-            self.quit = True
+        self.pending = None  # any other key cancels a pending save/clear
+        if command is not None:
+            getattr(self, f"_cmd_{command.name}")(key)
+
+    # One handler per entry of COMMANDS; each gets the key that was pressed.
+    def _cmd_scroll(self, key: str) -> None:
+        step = self._page_rows if key == "PAGEDOWN" else -self._page_rows
+        self.scroll = max(0, self.scroll + step)
+
+    def _cmd_help(self, key: str) -> None:
+        if self.pending:
+            self.pending = None
+            self.message = "preset action cancelled"
+        if key == "?" or self.help_visible:
+            self.help_visible = not self.help_visible
+            self.scroll = 0
+
+    def _cmd_pan_tilt(self, key: str) -> None:
+        self._jog_pan_tilt(*PAN_TILT_KEYS[key])
+
+    def _cmd_zoom(self, key: str) -> None:
+        self._jog_zoom(ZOOM_KEYS[key])
+
+    def _cmd_stop(self, key: str) -> None:
+        self.stop()
+
+    def _cmd_speed(self, key: str) -> None:
+        self.speed = int(st.clamp(self.speed + SPEED_KEYS[key], 1, SPEED_LEVELS))
+        self.message = f"speed {self.speed}/{SPEED_LEVELS}"
+
+    def _cmd_home(self, key: str) -> None:
+        self.state.home()
+        self._finish_if_instant()
+        self._record("home")
+
+    def _cmd_recall(self, key: str) -> None:
+        self._preset_action("recall", int(key) - 1)
+
+    def _cmd_save(self, key: str) -> None:
+        self.pending, self.message = "save", "save preset: press 1-9"
+
+    def _cmd_clear(self, key: str) -> None:
+        self.pending, self.message = "clear", "clear preset: press 1-9"
+
+    def _cmd_white_balance(self, key: str) -> None:
+        if self._powered():
+            self.state.one_push_white_balance()
+            self._record("one push white balance")
+
+    def _cmd_autofocus(self, key: str) -> None:
+        self.state.autofocus = not self.state.autofocus
+        self._record(f"autofocus {'on' if self.state.autofocus else 'off'}")
+
+    def _cmd_power(self, key: str) -> None:
+        self.state.power = not self.state.power
+        if not self.state.power:
+            self.state.stop_all()
+        self._record(f"power {'on' if self.state.power else 'standby'}")
+
+    def _cmd_camera_view(self, key: str) -> None:
+        self._show_view("camera")
+
+    def _cmd_network_view(self, key: str) -> None:
+        self._show_view("network")
+
+    def _show_view(self, view: str) -> None:
+        if self.current_view != view or self.help_visible:
+            self.scroll = 0
+        self.current_view, self.help_visible = view, False
+
+    def _cmd_quit(self, key: str) -> None:
+        self.quit = True
 
     def handle_click(self, x: int, y: int, regions: List[tuple]) -> None:
         """Dispatch a mouse click at terminal cell (x, y) to the region's key."""
