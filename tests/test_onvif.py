@@ -4,8 +4,6 @@
 """ONVIF SOAP services and WS-Discovery."""
 
 import asyncio
-import base64
-import hashlib
 import http.client
 import json
 import os
@@ -21,49 +19,11 @@ from ptzsim import state as st
 from ptzsim.network import InterfaceInfo
 from ptzsim.onvif import (OnvifCamera, find, parse_duration, pan_from_onvif, pan_to_onvif,
                           serve_discovery, serve_onvif, text_of, tilt_from_onvif, tilt_to_onvif)
+from ptzsim.testing import free_port
 from ptzsim.transports import Simulator
 from ptzsim.visca import ViscaCamera, parse_hex
 
-SOAP = ('<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
-        'xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" '
-        'xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">'
-        '<s:Header>{header}</s:Header><s:Body>{body}</s:Body></s:Envelope>')
-
-
-def call(onvif, body, header=""):
-    status, xml = onvif.handle(SOAP.format(header=header, body=body).encode(), "127.0.0.1:8080")
-    return status, ET.fromstring(xml)
-
-
-def username_token(user, password, nonce=b"0123456789abcdef", created="2026-10-18T10:00:00Z"):
-    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + password.encode()).digest()).decode()
-    return ('<wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" '
-            'xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">'
-            f'<wsse:UsernameToken><wsse:Username>{user}</wsse:Username>'
-            '<wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">'
-            f'{digest}</wsse:Password><wsse:Nonce>{base64.b64encode(nonce).decode()}</wsse:Nonce>'
-            f'<wsu:Created>{created}</wsu:Created></wsse:UsernameToken></wsse:Security>')
-
-
-def subcodes(root):
-    """The fault subcode chain, e.g. ["ter:InvalidArgVal", "ter:NoProfile"]."""
-    chain, elem = [], find(root, "Code")
-    while True:
-        elem = next((e for e in elem if e.tag.endswith("}Subcode")), None) if elem is not None else None
-        if elem is None:
-            return chain
-        chain.append(text_of(elem, "Value"))
-
-
-def status_position(onvif):
-    _, root = call(onvif, "<tptz:GetStatus><tptz:ProfileToken>Profile_1</tptz:ProfileToken></tptz:GetStatus>")
-    pt, zoom = find(root, "Position", "PanTilt"), find(root, "Position", "Zoom")
-    return float(pt.get("x")), float(pt.get("y")), float(zoom.get("x"))
-
-
-@pytest.fixture
-def onvif():
-    return OnvifCamera(ViscaCamera(instant=True))
+from onvif_helpers import PROBE, SOAP, call, status_position, subcodes, username_token
 
 
 def test_coordinate_mapping_roundtrip():
@@ -153,13 +113,14 @@ def test_relative_move_and_home(onvif):
 
 
 def test_presets_shared_with_visca(onvif):
-    onvif.camera.handle(parse_hex("81 01 06 02 18 14 00 01 00 00 00 00 00 00 FF"))
+    visca = ViscaCamera(onvif.camera)
+    visca.handle(parse_hex("81 01 06 02 18 14 00 01 00 00 00 00 00 00 FF"))
     _, root = call(onvif, "<tptz:SetPreset><tptz:ProfileToken>Profile_1</tptz:ProfileToken>"
                           "<tptz:PresetName>Altar</tptz:PresetName></tptz:SetPreset>")
     token = text_of(root, "PresetToken")
     assert token == "0" and onvif.state.presets[0].name == "Altar"
 
-    onvif.camera.handle(parse_hex("81 01 06 04 FF"))
+    visca.handle(parse_hex("81 01 06 04 FF"))
     call(onvif, f"<tptz:GotoPreset><tptz:ProfileToken>Profile_1</tptz:ProfileToken>"
                 f"<tptz:PresetToken>{token}</tptz:PresetToken></tptz:GotoPreset>")
     assert onvif.state.position()[0] == 256
@@ -208,11 +169,6 @@ def test_digest_authentication():
     assert call(onvif, "<tds:GetCapabilities/>")[0] == 200
     assert call(onvif, "<tds:GetSystemDateAndTime/>")[0] == 200
 
-
-def free_port(kind=socket.SOCK_STREAM):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def get_health(port, path="/health", user=None, password=None):
@@ -387,13 +343,6 @@ def test_health_lookup_does_not_delay_continuous_move_timeout(monkeypatch, healt
     assert stopped_during_lookup == [True]
 
 
-PROBE = ('<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" '
-         'xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" '
-         'xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" '
-         'xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header>'
-         '<w:MessageID>uuid:probe-1</w:MessageID>'
-         '<w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header>'
-         '<e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>')
 
 
 def test_ws_discovery_probe_match():

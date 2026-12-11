@@ -14,14 +14,11 @@ from ptzsim import state as st
 from ptzsim.onvif import DiscoveryProtocol, OnvifCamera, Unauthorized, find, scope_matches, serve_onvif, text_of
 from ptzsim.visca import ViscaCamera
 
-from test_onvif import PROBE, SOAP, call, free_port, subcodes, username_token
+from ptzsim.testing import free_port
+
+from onvif_helpers import PROBE, SOAP, call, subcodes, username_token
 
 P = "<tptz:ProfileToken>Profile_1</tptz:ProfileToken>"
-
-
-@pytest.fixture
-def onvif():
-    return OnvifCamera(ViscaCamera(instant=True))
 
 
 # ------------------------------------------------------------------ faults
