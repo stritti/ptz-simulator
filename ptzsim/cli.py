@@ -14,6 +14,7 @@ from typing import List, Optional
 
 from . import faults, protocol
 from .display import dashboard, log_printer
+from .state import CameraState
 from .transports import SONY_HEADER, SONY_VISCA_COMMAND, SONY_VISCA_INQUIRY, Simulator
 from .visca import ViscaCamera, hexdump, parse_hex
 from .network import get_resolved_addresses, format_network_info_for_startup
@@ -36,6 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--no-tui", action="store_true", help="print one line per command instead of a dashboard")
     serve.add_argument("--view-only", action="store_true",
                        help="show the dashboard without keyboard control")
+    serve.add_argument("--preset-file", metavar="FILE",
+                       help="load presets from FILE (JSON) and save every preset change to it, "
+                            "so presets survive a restart")
     serve.add_argument("-v", "--verbose", action="store_true", help="log every packet sent and received")
     protocol.add_arguments(serve)  # one option group per protocol plugin
     faults.add_arguments(serve)  # fault injection, capture and replay (test tooling)
@@ -52,6 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
 async def _serve(args: argparse.Namespace) -> None:
     injector, capture = faults.from_args(args)
     camera = ViscaCamera(address=args.address, instant=args.instant)
+    if args.preset_file:
+        camera.state.use_preset_file(args.preset_file)
     sim = Simulator(camera, faults=injector, capture=capture)
     ctx = protocol.ServeContext(camera, sim, args, faults=injector, capture=capture)
     try:
@@ -195,6 +201,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             faults.config_from_args(args)
             if args.script:
                 faults.check_script(args)
+            if args.preset_file:  # a malformed preset file fails here, not after startup
+                CameraState().use_preset_file(args.preset_file)
         except (ValueError, OSError) as err:
             parser.error(str(err))
     if args.command == "send":

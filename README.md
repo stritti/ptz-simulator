@@ -150,7 +150,8 @@ on Windows `python -m ptzsim serve ...`, see [Windows](#windows)).
 More options: `--onvif-auth both|digest|wsse` (HTTP digest and/or WS-UsernameToken,
 default both), `--onvif-no-absolute` (camera without `AbsoluteMove`, presets only via
 `SetPreset`/`GotoPreset`), `--address 1..7` (VISCA address), `--instant` (jump to target
-positions instead of moving at motor speed), `--host` (bind address). In
+positions instead of moving at motor speed), `--preset-file FILE` (keep presets across
+restarts, see [Presets](#presets)), `--host` (bind address). In
 dashboard mode, log messages go to `ptzsim.log`.
 
 ## Fault injection, capture and replay
@@ -579,6 +580,28 @@ error (`90 60 02 FF`), and a VISCA over IP message answered with the control rep
 `0F 01` / `0F 02` gets no ACK or completion. Control errors are also shown in the
 command log. The [agent skill](docs/skills.md) `ptz-conformance-testing` has the full
 client-side checklist.
+
+### Presets
+
+Saving a preset (VISCA `CAM_Memory Set`, Pelco-D *Set Preset*, ONVIF `SetPreset`, NDI
+store, TUI `P`) stores the exact current position, unrounded; a recall drives back to
+exactly that position (focus only in manual focus mode, as the autofocus takes over
+otherwise). `--preset-file FILE` loads the presets from a JSON file at start-up and
+writes every save or clear back to it, so presets survive a restart and a test suite
+can prepare them once. A missing file starts empty; a malformed file stops start-up
+with an error.
+
+```python
+from ptzsim.testing import assert_at_preset, preset_position, serve
+
+async with serve("--sony", str(port), "--preset-file", str(tmp_path / "presets.json")) as ctx:
+    ...                             # client saves preset 0, moves away, recalls preset 0
+    assert_at_preset(ctx.state, 0)  # stopped at the stored pan/tilt/zoom
+    stored = preset_position(ctx.state, 0)  # Preset(pan, tilt, zoom, focus, name)
+```
+
+Preset numbers in the helpers and in the file are the wire value 0–99 (the ONVIF
+token), positions are in VISCA units (14.4 per degree for pan/tilt).
 
 ## Testing Pelco-D clients
 

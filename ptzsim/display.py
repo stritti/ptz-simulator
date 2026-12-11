@@ -73,8 +73,8 @@ def render_camera(camera: ViscaCamera, title: str, color: bool = True, log_lines
         lines.append(f"{b}Presets{x}")
         for number, p in sorted(s.presets.items()):
             marker = "*" if number == s.last_preset else " "
-            lines.append(f" {marker}{number + 1:3d}: pan {p.pan:6d}  tilt {p.tilt:6d}  "
-                         f"zoom {p.zoom:#06x}  focus {p.focus:#06x}"
+            lines.append(f" {marker}{number + 1:3d}: pan {round(p.pan):6d}  tilt {round(p.tilt):6d}  "
+                         f"zoom {round(p.zoom):#06x}  focus {round(p.focus):#06x}"
                          + (f"  {p.name}" if p.name else ""))
     else:
         lines.append(f"{d}No presets stored{x}")

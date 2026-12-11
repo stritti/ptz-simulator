@@ -23,6 +23,14 @@ camera model with :func:`assert_stopped` and :func:`assert_no_errors`::
         await client.pan_left(); await client.stop()
         assert_stopped(ctx.state)   # no axis may keep moving after Stop
         assert_no_errors(ctx.camera)  # no syntax error, fault or control error
+
+Presets: a save stores the exact current position; check that a recall by the
+client returned there with :func:`assert_at_preset`. ``--preset-file FILE`` keeps
+presets across runs, so a test can prepare them once and reuse them::
+
+    async with serve("--visca", str(port), "--preset-file", str(tmp_path / "p.json")) as ctx:
+        ...  # client stores preset 0, moves away, recalls preset 0
+        assert_at_preset(ctx.state, 0)
 """
 
 from __future__ import annotations
@@ -30,11 +38,11 @@ from __future__ import annotations
 import asyncio
 import socket
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Iterable, List
+from typing import AsyncIterator, Iterable, List, Optional
 
 from .protocol import ServeContext
 from .transports import Simulator
-from .state import AXES, CameraState
+from .state import AXES, CameraState, Preset
 from .visca import LogEntry, ViscaCamera
 
 
@@ -62,6 +70,8 @@ async def serve(*argv: str, instant: bool = True, tick_interval: float = 0.01) -
         check_script(args)  # e.g. ONVIF captures need --onvif and replayable auth
     injector, capture = from_args(args)  # --latency/--capture/... work here too
     camera = ViscaCamera(address=args.address, instant=args.instant)
+    if args.preset_file:
+        camera.state.use_preset_file(args.preset_file)
     sim = Simulator(camera, tick_interval=tick_interval, faults=injector, capture=capture)
     ctx = ServeContext(camera, sim, args, faults=injector, capture=capture)
     task = asyncio.ensure_future(ctx.simulator.run())
@@ -126,3 +136,30 @@ def assert_no_errors(camera: ViscaCamera) -> None:
     if errors:
         raise AssertionError("camera rejected: " + "; ".join(
             "%s: %s" % (entry.source, entry.description) for entry in errors))
+
+
+def preset_position(state: CameraState, number: int) -> Preset:
+    """The stored preset ``number`` (wire value 0..99); fails when it is not set."""
+    preset = state.presets.get(number)
+    if preset is None:
+        raise AssertionError(f"preset {number} is not set (set: {sorted(state.presets)})")
+    return preset
+
+
+def assert_at_preset(state: CameraState, number: int, axes: Optional[Iterable[str]] = None,
+                     tolerance: float = 1e-6) -> None:
+    """Fail unless the camera stands still at preset ``number`` (wire value 0..99).
+
+    ``axes`` defaults to pan, tilt and zoom, plus focus in manual focus mode (a
+    recall leaves focus to the autofocus otherwise). ``tolerance`` is in the
+    simulator's position units (VISCA units; 14.4 per degree for pan/tilt).
+    """
+    preset = preset_position(state, number)
+    if axes is None:
+        axes = ("pan", "tilt", "zoom") + (() if state.autofocus else ("focus",))
+    axes = tuple(axes)
+    assert_stopped(state, axes)
+    off = [f"{axis} {getattr(state, axis):g} (preset {getattr(preset, axis):g})"
+           for axis in axes if abs(getattr(state, axis) - getattr(preset, axis)) > tolerance]
+    if off:
+        raise AssertionError(f"not at preset {number}: " + ", ".join(off))
