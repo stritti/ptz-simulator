@@ -128,8 +128,10 @@ the PR is merged; a renamed PR title re-runs the check automatically.
   and NDI; registration order is the order in `--help` and the dashboard title.
 - `ptzsim/testing.py` — `serve(*argv)` starts plugins like `ptzsim serve` for
   end-to-end tests; `free_port()`; client-side assertions `assert_stopped` /
-  `moving_axes` (no axis still moving) and `assert_no_errors` / `rejected` (rejected
-  commands from the command log).
+  `moving_axes` (no axis still moving), `assert_no_errors` / `rejected` (rejected
+  commands from the command log) and `assert_at_preset` / `preset_position` (presets).
+  Presets store the exact, unrounded position; `--preset-file` persists them as JSON
+  (`CameraState.use_preset_file`).
 - `ptzsim/visca.py` — `ViscaCamera`: VISCA command parser on top of `CameraState`; the
   other protocols drive the same `ViscaCamera` instance.
 - `ptzsim/pelco.py` — `PelcoCamera`: Pelco-D parser (7-byte frames with checksum, ACK
