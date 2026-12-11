@@ -17,7 +17,7 @@ import pytest
 
 from ptzsim import state as st
 from ptzsim.network import InterfaceInfo
-from ptzsim.onvif import (OnvifCamera, find, parse_duration, pan_from_onvif, pan_to_onvif,
+from ptzsim.onvif import (HttpRequest, OnvifCamera, OnvifHttpServer, find, parse_duration, pan_from_onvif, pan_to_onvif,
                           serve_discovery, serve_onvif, text_of, tilt_from_onvif, tilt_to_onvif)
 from ptzsim.testing import free_port
 from ptzsim.transports import Simulator
@@ -447,3 +447,18 @@ def test_real_onvif_client_profile_s_basics():
     assert profile.VideoEncoderConfiguration.Encoding == "H264" and profile.PTZConfiguration is not None
     assert options.H264.ResolutionsAvailable[0].Width == 640
     assert (changed.Resolution.Width, changed.Resolution.Height) == (320, 180)
+
+
+def test_http_get_on_another_path_names_the_camera():
+    server = OnvifHttpServer(OnvifCamera(ViscaCamera(), name="Studio"))
+    reply = asyncio.run(server.reply(HttpRequest("GET", "/index.html", {}, b""), "127.0.0.1", 8080))
+    assert (reply.status, reply.payload) == (200, "ptzsim ONVIF camera 'Studio'\n")
+
+
+def test_http_health_details_need_no_auth_on_an_open_camera(monkeypatch):
+    monkeypatch.setattr("ptzsim.onvif.get_hostname_and_fqdn", lambda: ("cam", "cam.example.test"))
+    monkeypatch.setattr("ptzsim.onvif.get_all_interfaces_detailed", lambda: {})
+    server = OnvifHttpServer(OnvifCamera(ViscaCamera()))
+    reply = asyncio.run(server.reply(HttpRequest("GET", "/health?details=1", {}, b""), "127.0.0.1", 8080))
+    assert reply.status == 200
+    assert json.loads(reply.payload)["fqdn"] == "cam.example.test"

@@ -24,7 +24,7 @@ The copies are © ONVIF™ and come with ONVIF's copyright notice, licence and
 disclaimer, which are on page 2 of each PDF. They are not modified. The MIT licence
 of ptzsim does not cover them.
 
-ptzsim module: `ptzsim/onvif.py`, option `--onvif [PORT]` (SOAP 1.2 over HTTP,
+ptzsim modules: `ptzsim/onvif.py` and `ptzsim/onvif_*.py`, option `--onvif [PORT]` (SOAP 1.2 over HTTP,
 default port 8080).
 
 ## Core: transport, errors, security

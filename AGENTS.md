@@ -38,7 +38,7 @@ CI runs the same checks. A function that is still too complex carries `# noqa: C
 do not add new ones, split the function instead. The ONVIF service mixins only use what
 `OnvifServiceBase` declares; a new shared attribute or helper goes there.
 
-Run the `onvif-client` variant as well whenever `ptzsim/onvif.py` changes.
+Run the `onvif-client` variant as well whenever a `ptzsim/onvif*.py` module changes.
 
 ## Releases
 
@@ -148,9 +148,13 @@ the PR is merged; a renamed PR title re-runs the check automatically.
   `state`, `log`, `record()` etc., so it still works standalone in tests and tools.
 - `ptzsim/pelco.py` — `PelcoCamera`: Pelco-D parser (7-byte frames with checksum, ACK
   replies) for the same `SimulatedCamera`; used by the `--pelco-d` plugin.
-- `ptzsim/onvif.py` — `OnvifCamera`: SOAP over HTTP (Device, Media, PTZ services,
-  WS-Security digest auth) and the WS-Discovery responder on UDP 3702. Converts between
-  VISCA units and the ONVIF generic spaces (pan/tilt −1…1, zoom 0…1).
+- `ptzsim/onvif.py` — `OnvifCamera`: SOAP dispatch over HTTP and authentication (HTTP
+  digest, WS-Security UsernameToken); `serve_onvif` is the HTTP server. The services are
+  mixins in `onvif_device.py`, `onvif_media.py`, `onvif_ptz.py` and `onvif_imaging.py`;
+  they only use what `OnvifServiceBase` in `onvif_common.py` declares (also home of the
+  constants, faults, XML helpers and the conversion between VISCA units and the ONVIF
+  generic spaces, pan/tilt −1…1, zoom 0…1). `onvif_discovery.py` is the WS-Discovery
+  responder on UDP 3702.
 - `ptzsim/transports.py` — Sony VISCA over IP (UDP 52381), raw VISCA over TCP/UDP, serial
   via pseudo terminal (`PtyPort` takes any `process(packet, send)` handler plus a frame
   `split`, e.g. VISCA packets or Pelco-D frames).
@@ -180,7 +184,7 @@ the PR is merged; a renamed PR title re-runs the check automatically.
 ## ONVIF interoperability
 
 Keep ONVIF discovery, PTZ motion, status and preset operations compatible with
-clients when changing `ptzsim/onvif.py`. Supported operations and limitations are
+clients when changing the `ptzsim/onvif*.py` modules. Supported operations and limitations are
 listed in [README.md](README.md#onvif-scope).
 
 ## Adding a protocol
