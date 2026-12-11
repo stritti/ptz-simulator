@@ -72,8 +72,3 @@ max-complexity = 15
 files = ["ptzsim"]
 ignore_missing_imports = true  # curses, ndi-python and numpy ship no type information
 
-[[tool.mypy.overrides]]
-# Baseline: the ONVIF service mixins use attributes that only OnvifCamera defines.
-# Remove this override once the services declare what they need.
-module = ["ptzsim.onvif"]
-ignore_errors = true

@@ -206,9 +206,10 @@ class CameraState:
         self.zoom_target = None
         self.zoom_velocity = direction * (speed + 1) * ZOOM_UNITS_PER_SPEED_STEP
 
-    def zoom_to(self, zoom: float) -> None:
+    def zoom_to(self, zoom: float, speed_factor: float = 1.0) -> None:
+        """Zoom to ``zoom`` at full speed, or at ``speed_factor`` (0..1) of it."""
         self.zoom_velocity = 0.0
-        self.zoom_target = (clamp(zoom, ZOOM_MIN, ZOOM_MAX), 8 * ZOOM_UNITS_PER_SPEED_STEP)
+        self.zoom_target = (clamp(zoom, ZOOM_MIN, ZOOM_MAX), 8 * ZOOM_UNITS_PER_SPEED_STEP * speed_factor)
 
     def drive_focus(self, direction: int, speed: int) -> None:
         self.focus_target = None
