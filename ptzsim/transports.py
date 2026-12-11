@@ -10,13 +10,19 @@ import logging
 import os
 import struct
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Set, Tuple
 
 from .visca import ViscaCamera, hexdump, split_packets
 
 log = logging.getLogger("ptzsim")
 
 Send = Callable[[bytes], None]
+
+
+class PacketHandler(Protocol):
+    """Anything that answers protocol packets: the VISCA :class:`Simulator`, a Pelco-D camera, ..."""
+
+    def process(self, packet: bytes, send: Send) -> None: ...
 
 # Upper bound for per-peer sender closures kept while fault injection needs them.
 MAX_CACHED_SENDERS = 1024
@@ -34,18 +40,34 @@ ERROR_SEQUENCE = b"\x0f\x01"
 ERROR_MESSAGE_TYPE = b"\x0f\x02"
 
 
-def feed(sim, buffer: bytearray, data: bytes, send: Send, split=split_packets,
-         label: str = "", peer: Optional[str] = None) -> None:
+def feed(handler: PacketHandler, buffer: bytearray, data: bytes, send: Send, split=split_packets,
+         on_packet: Optional[Callable[[bytes], None]] = None) -> None:
     """Append received bytes to ``buffer``, split them into packets and process each.
 
-    With ``label`` set, every packet is also reported to ``sim.capture_rx`` (--capture).
+    ``on_packet`` sees every packet first (used to log it to --capture).
     """
     buffer.extend(data)
-    capture_rx = getattr(sim, "capture_rx", None)
     for packet in split(buffer):
-        if label and capture_rx is not None:
-            capture_rx(label, peer, packet)
-        sim.process(packet, send)
+        if on_packet is not None:
+            on_packet(packet)
+        handler.process(packet, send)
+
+
+def wrap_send(transport: str, peer: Optional[str], send: Send, faults=None, capture=None,
+              on_disconnect: Optional[Callable[[], None]] = None) -> Send:
+    """Wrap a per-connection ``send`` with capture (``tx`` entries) and fault injection.
+
+    Returns ``send`` unchanged when neither is enabled. Every transport, whatever
+    protocol it carries, sends its replies through this.
+    """
+    if capture is not None:
+        def send(data: bytes, _raw: Send = send, _cap: Any = capture,
+                 _label: str = transport, _peer: Optional[str] = peer) -> None:
+            _cap.log("tx", _label, _peer, data)
+            _raw(data)
+    if faults is not None:
+        send = faults.wrap(transport, peer, send, on_disconnect)
+    return send
 
 
 class Simulator:
@@ -64,21 +86,11 @@ class Simulator:
 
     def wrap_out(self, transport: str, peer: Optional[str], send: Send,
                  on_disconnect: Optional[Callable[[], None]] = None) -> Send:
-        """Wrap a per-connection ``send`` with capture and fault injection.
+        """:func:`wrap_send` with this simulator's fault injector and capture.
 
-        Returns ``send`` unchanged when neither is enabled. Transports call this
-        once per connection and pass the result to :meth:`process`.
+        Transports call this once per connection and pass the result to :meth:`process`.
         """
-        if self.capture is not None:
-            capture, label = self.capture, transport
-
-            def send(data: bytes, _raw: Send = send, _cap: object = capture,
-                     _label: str = label, _peer: Optional[str] = peer) -> None:
-                _cap.log("tx", _label, _peer, data)  # type: ignore[attr-defined]
-                _raw(data)
-        if self.faults is not None:
-            send = self.faults.wrap(transport, peer, send, on_disconnect)
-        return send
+        return wrap_send(transport, peer, send, self.faults, self.capture, on_disconnect)
 
     def capture_rx(self, transport: str, peer: Optional[str], data: bytes,
                    note: Optional[str] = None, replay: bool = True) -> None:
@@ -143,7 +155,8 @@ async def serve_tcp(sim: Simulator, host: str, port: int) -> asyncio.AbstractSer
         buffer = bytearray()
         try:
             while data := await reader.read(1024):
-                feed(sim, buffer, data, send, label="VISCA/TCP", peer=peer_name)
+                feed(sim, buffer, data, send,
+                     on_packet=lambda packet: sim.capture_rx("VISCA/TCP", peer_name, packet))
         except ConnectionError:
             pass
         finally:
@@ -209,7 +222,8 @@ class RawUdpProtocol(UdpProtocol):
         if addr in self._ignored:
             return
         peer = self._peer(addr)
-        feed(self.sim, bytearray(), data, self._send_for(addr), label=self.transport_label, peer=peer)
+        feed(self.sim, bytearray(), data, self._send_for(addr),
+             on_packet=lambda packet: self.sim.capture_rx(self.transport_label, peer, packet))
 
 
 # ------------------------------------------------------- Sony VISCA over IP
@@ -308,12 +322,16 @@ async def serve_udp(sim: Simulator, host: str, port: int, sony: bool):
 class PtyPort:
     """A pseudo terminal that behaves like the camera's RS-232/RS-422 port.
 
-    ``sim`` is anything with ``process(packet, send)`` (the VISCA
-    :class:`Simulator` or e.g. a :class:`~ptzsim.pelco.PelcoCamera`); ``split``
-    cuts the byte stream into packets (VISCA terminator or fixed-length frames).
+    ``sim`` answers the packets (the VISCA :class:`Simulator` or e.g. a
+    :class:`~ptzsim.pelco.PelcoCamera`); ``split`` cuts the byte stream into
+    packets (VISCA terminator or fixed-length frames). ``label`` names the
+    transport for ``faults`` (--latency/--loss/...) and ``capture`` (--capture);
+    ``replay=False`` marks the captured requests as not replayable by --script.
+    Without ``faults``/``capture`` a :class:`Simulator`'s own are used.
     """
 
-    def __init__(self, sim, link: Optional[str] = None, split=split_packets):
+    def __init__(self, sim: PacketHandler, link: Optional[str] = None, split=split_packets,
+                 label: str = "VISCA/serial", faults=None, capture=None, replay: bool = True):
         import termios
         import tty
 
@@ -339,24 +357,31 @@ class PtyPort:
         def write(reply: bytes) -> None:
             os.write(self.master, reply)
 
-        wrap_out = getattr(sim, "wrap_out", None)
-        if wrap_out is not None:
-            # --disconnect-after closes the endpoint shortly after the allowed replies
-            # went out (closing the master at once would discard them from the queue),
-            # so the client reads the replies and then sees EOF like on a pulled cable
-            def hangup() -> None:
-                self._loop.call_later(0.1, self.close)
-            self._send: Send = wrap_out("VISCA/serial", None, write, on_disconnect=hangup)
-        else:  # e.g. a PelcoCamera without fault injection
-            self._send = write
+        if isinstance(sim, Simulator):
+            faults = sim.faults if faults is None else faults
+            capture = sim.capture if capture is None else capture
+        self.label = label
+        self.capture = capture
+        self.replay = replay
+
+        # --disconnect-after closes the endpoint shortly after the allowed replies
+        # went out (closing the master at once would discard them from the queue),
+        # so the client reads the replies and then sees EOF like on a pulled cable
+        def hangup() -> None:
+            self._loop.call_later(0.1, self.close)
+        self._send: Send = wrap_send(label, None, write, faults, capture, on_disconnect=hangup)
         self._loop.add_reader(master, self._readable)
+
+    def _capture_rx(self, packet: bytes) -> None:
+        if self.capture is not None:
+            self.capture.log("rx", self.label, None, packet, replay=self.replay)
 
     def _readable(self) -> None:
         try:
             data = os.read(self.master, 1024)
         except (BlockingIOError, OSError):
             return
-        feed(self.sim, self._buffer, data, self._send, split=self.split, label="VISCA/serial")
+        feed(self.sim, self._buffer, data, self._send, split=self.split, on_packet=self._capture_rx)
 
     def close(self) -> None:
         """Stop reading, close both ends and remove the symlink."""
