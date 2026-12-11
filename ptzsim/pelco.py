@@ -18,7 +18,7 @@ from typing import Callable, List, Optional
 
 from . import state as st
 from .state import CameraState
-from .visca import ViscaCamera, hexdump
+from .camera import SimulatedCamera, hexdump
 
 SYNC = 0xFF
 FRAME_LEN = 7
@@ -115,7 +115,7 @@ def make_frame(address: int, cmd1: int, cmd2: int, data1: int, data2: int) -> by
 class PelcoCamera:
     """A single Pelco-D device at ``address`` (1..255) driving the shared camera."""
 
-    def __init__(self, camera: ViscaCamera, address: int = 1):
+    def __init__(self, camera: SimulatedCamera, address: int = 1):
         self.camera = camera
         self.address = address
         self.zoom_speed = ZOOM_SPEED_DEFAULT  # Set Zoom Speed (0x25) value

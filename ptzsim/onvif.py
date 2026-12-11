@@ -28,7 +28,7 @@ from urllib.parse import parse_qs
 from xml.sax.saxutils import escape
 
 from . import state as st
-from .visca import ViscaCamera
+from .camera import SimulatedCamera
 from .network import get_all_interfaces_detailed, get_hostname_and_fqdn, interface_sort_key
 
 log = logging.getLogger("ptzsim")
@@ -1210,7 +1210,7 @@ class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
     the authentication and the SOAP dispatch.
     """
 
-    def __init__(self, camera: ViscaCamera, name: str = "PTZ-Simulator",
+    def __init__(self, camera: SimulatedCamera, name: str = "PTZ-Simulator",
                  username: Optional[str] = None, password: Optional[str] = None,
                  rtsp_uri: Optional[str] = None, absolute: bool = True, auth: str = "both"):
         if auth not in AUTH_MODES:

@@ -28,7 +28,7 @@ your protocol shows up in the dashboard, in VISCA inquiries and in ONVIF
    SonyViscaIp      Onvif          Ndi          YourPlugin        ← ProtocolPlugin subclasses
    (transports)   (onvif.py)    (ndi.py)      (yourproto.py)       network / serial I/O + parsing
         └──────────────┴──────┬───────┴───────────────┘
-                     ctx.camera (ViscaCamera)                       shared camera, command log
+                     ctx.camera (SimulatedCamera)                   shared camera, command log
                      ctx.state  (CameraState)                       position, motion, presets
                      ctx.simulator (Simulator)                      motor physics, tick loop
 ```
@@ -41,7 +41,7 @@ your protocol shows up in the dashboard, in VISCA inquiries and in ONVIF
 | `Endpoint` | an address shown in the dashboard title (and its port in the network view) | `Endpoint(label, address, port, service="")` |
 | `register` | class decorator | makes the plugin known to `ptzsim serve` |
 | `CameraState` | the camera model, in VISCA units | `move_pan_tilt_to`, `drive_pan_tilt`, `zoom_to`, `drive_zoom`, `stop_all`, `save_preset`, `recall_preset`, `pan_degrees`, … |
-| `ViscaCamera` | owns the state and the command log | `camera.record(label, text, ok)`, `camera.instant` |
+| `SimulatedCamera` (`ptzsim.camera`) | owns the state and the command log | `camera.record(label, text, ok)`, `camera.instant` |
 
 The camera model keeps positions in VISCA units (pan ±2448, tilt −432…1296,
 zoom 0…0x4000, 14.4 units per degree, limits in `state.py`). Your protocol
@@ -104,7 +104,7 @@ class TextController:
     """Protocol logic: one command line in, one reply line out; no sockets here."""
 
     def __init__(self, camera):
-        self.camera = camera  # the shared ViscaCamera; the camera model is camera.state
+        self.camera = camera  # the shared SimulatedCamera; the camera model is camera.state
 
     def handle(self, line: str) -> str:
         words = line.split()

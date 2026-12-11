@@ -9,12 +9,12 @@ and produces the replies a real camera would send.
 
 from __future__ import annotations
 
-import time
-from collections import deque
-from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, FrozenSet, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Callable, Deque, Dict, FrozenSet, List, Optional, Tuple, Union
 
 from . import state as st
+# LogEntry and hexdump live in camera.py; importing them from here keeps working.
+from .camera import LogEntry, SimulatedCamera, hexdump
 from .state import CameraState
 
 TERMINATOR = 0xFF
@@ -65,25 +65,6 @@ class Reply:
     clear_buffers: bool = False
 
 
-@dataclass
-class LogEntry:
-    raw: bytes
-    description: str
-    ok: bool
-    # Shown instead of the hex dump for non-VISCA protocols (e.g. "ONVIF").
-    label: str = ""
-    # Wall-clock time the command arrived, for the command log.
-    time: float = field(default_factory=time.time)
-
-    @property
-    def source(self) -> str:
-        return self.label or hexdump(self.raw)
-
-
-def hexdump(data: bytes) -> str:
-    return " ".join(f"{b:02X}" for b in data)
-
-
 def parse_hex(text: str) -> bytes:
     return bytes.fromhex(text.replace(",", " ").replace("0x", ""))
 
@@ -118,17 +99,18 @@ def split_packets(buffer: bytearray) -> List[bytes]:
 
 
 class ViscaCamera:
-    """A single VISCA device at ``address`` (1..7)."""
+    """The VISCA interface of a :class:`~ptzsim.camera.SimulatedCamera` at ``address`` (1..7).
 
-    def __init__(self, camera: Optional[CameraState] = None, address: int = 1, instant: bool = False):
-        self.state = camera or CameraState()
+    ``camera`` is the shared camera; a bare :class:`CameraState` (or None) gets a new
+    one, so ``ViscaCamera()`` alone is a complete camera for tests and tools.
+    """
+
+    def __init__(self, camera: Union[SimulatedCamera, CameraState, None] = None, address: int = 1,
+                 instant: bool = False):
+        if not isinstance(camera, SimulatedCamera):
+            camera = SimulatedCamera(camera, instant=instant)
+        self.camera = camera
         self.address = address
-        self.instant = instant
-        self.log: Deque[LogEntry] = deque(maxlen=200)
-        # Rejected commands only, so later successful traffic cannot push them out
-        # of the bounded command log (read by ptzsim.testing.rejected).
-        self.errors: Deque[LogEntry] = deque(maxlen=200)
-        self.command_count = 0
         self._pan_tilt_instructed = False  # for the "operation complete" status bits
         # Busy command sockets and the axes their completion waits for.
         self.sockets: Dict[int, FrozenSet[str]] = {}
@@ -211,7 +193,7 @@ class ViscaCamera:
     # ----------------------------------------------------------------- entry
     def handle(self, packet: bytes) -> List[Reply]:
         """Process one VISCA packet and return the replies to send."""
-        self.command_count += 1
+        self.camera.command_count += 1
         self._socket = SOCKET
         if len(packet) < 3 or packet[-1] != TERMINATOR or not packet[0] & 0x80:
             self._log(packet, "invalid packet", ok=False)
@@ -241,18 +223,41 @@ class ViscaCamera:
             self._log(packet, "error: truncated packet", ok=False)
             return [Reply(self._error(ViscaError.SYNTAX))]
 
+    def _log(self, raw: bytes, description: str, ok: bool = True) -> None:
+        self.camera.append(LogEntry(raw, description, ok))
+
+    # The shared camera's parts, so a ViscaCamera can stand in for it (tests, tools).
+    @property
+    def state(self) -> CameraState:
+        return self.camera.state
+
+    @property
+    def address(self) -> int:
+        return self.camera.address
+
+    @address.setter
+    def address(self, value: int) -> None:
+        self.camera.address = value
+
+    @property
+    def instant(self) -> bool:
+        return self.camera.instant
+
+    @property
+    def log(self) -> Deque[LogEntry]:
+        return self.camera.log
+
+    @property
+    def errors(self) -> Deque[LogEntry]:
+        return self.camera.errors
+
+    @property
+    def command_count(self) -> int:
+        return self.camera.command_count
+
     def record(self, label: str, description: str, ok: bool = True) -> None:
         """Log a command that arrived over another protocol (e.g. ONVIF)."""
-        self.command_count += 1
-        self._append(LogEntry(b"", description, ok, label))
-
-    def _log(self, raw: bytes, description: str, ok: bool = True) -> None:
-        self._append(LogEntry(raw, description, ok))
-
-    def _append(self, entry: LogEntry) -> None:
-        self.log.append(entry)
-        if not entry.ok:
-            self.errors.append(entry)
+        self.camera.record(label, description, ok)
 
     def _cancel(self, packet: bytes, socket: int) -> List[Reply]:
         """Command cancel ``8x 2z FF``: stop the command waiting in socket z."""

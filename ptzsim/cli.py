@@ -16,6 +16,7 @@ from . import faults, protocol
 from .display import dashboard, log_printer
 from .state import CameraState
 from .transports import SONY_HEADER, SONY_VISCA_COMMAND, SONY_VISCA_INQUIRY, Simulator
+from .camera import SimulatedCamera
 from .visca import ViscaCamera, hexdump, parse_hex
 from .network import get_resolved_addresses, format_network_info_for_startup
 
@@ -56,10 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _serve(args: argparse.Namespace) -> None:  # noqa: C901
     injector, capture = faults.from_args(args)
-    camera = ViscaCamera(address=args.address, instant=args.instant)
+    camera = SimulatedCamera(instant=args.instant)
     if args.preset_file:
         camera.state.use_preset_file(args.preset_file)
-    sim = Simulator(camera, faults=injector, capture=capture)
+    visca = ViscaCamera(camera, address=args.address)
+    sim = Simulator(visca, faults=injector, capture=capture)
     ctx = protocol.ServeContext(camera, sim, args, faults=injector, capture=capture)
     try:
         await ctx.start_plugins()

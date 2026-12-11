@@ -43,7 +43,8 @@ from typing import AsyncIterator, Iterable, List, Optional
 from .protocol import ServeContext
 from .transports import Simulator
 from .state import AXES, CameraState, Preset
-from .visca import LogEntry, ViscaCamera
+from .camera import LogEntry, SimulatedCamera
+from .visca import ViscaCamera
 
 
 def free_port(kind: int = socket.SOCK_STREAM) -> int:
@@ -69,10 +70,11 @@ async def serve(*argv: str, instant: bool = True, tick_interval: float = 0.01) -
     if args.script:
         check_script(args)  # e.g. ONVIF captures need --onvif and replayable auth
     injector, capture = from_args(args)  # --latency/--capture/... work here too
-    camera = ViscaCamera(address=args.address, instant=args.instant)
+    camera = SimulatedCamera(instant=args.instant)
     if args.preset_file:
         camera.state.use_preset_file(args.preset_file)
-    sim = Simulator(camera, tick_interval=tick_interval, faults=injector, capture=capture)
+    visca = ViscaCamera(camera, address=args.address)
+    sim = Simulator(visca, tick_interval=tick_interval, faults=injector, capture=capture)
     ctx = ServeContext(camera, sim, args, faults=injector, capture=capture)
     task = asyncio.ensure_future(ctx.simulator.run())
     replay_task = None
@@ -121,7 +123,7 @@ def assert_stopped(state: CameraState, axes: Iterable[str] = AXES) -> None:
         raise AssertionError("still moving: " + details)
 
 
-def rejected(camera: ViscaCamera) -> List[LogEntry]:
+def rejected(camera: SimulatedCamera) -> List[LogEntry]:
     """Command log entries the camera rejected: VISCA errors, VISCA over IP control
     errors (``0F 01`` / ``0F 02``), ONVIF faults, invalid Pelco-D frames.
 
@@ -130,7 +132,7 @@ def rejected(camera: ViscaCamera) -> List[LogEntry]:
     return list(camera.errors)
 
 
-def assert_no_errors(camera: ViscaCamera) -> None:
+def assert_no_errors(camera: SimulatedCamera) -> None:
     """Fail when the camera rejected a command of the client (see :func:`rejected`)."""
     errors = rejected(camera)
     if errors:
