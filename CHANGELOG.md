@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0](https://github.com/stritti/ptz-simulator/compare/v0.10.0...v0.11.0) (2026-12-11)
+
+
+### Features
+
+* **state:** keep exact preset positions and persist them with --preset-file ([7d8206f](https://github.com/stritti/ptz-simulator/commit/7d8206fe2e84935b222f1e53b90779b60e5f4e8c))
+* **state:** validate preset names and preset file path at start-up ([0555f22](https://github.com/stritti/ptz-simulator/commit/0555f22f8e497f708744cc5d65bd286715b005be))
+
 ## [0.10.0](https://github.com/stritti/ptz-simulator/compare/v0.9.0...v0.10.0) (2026-11-21)
 
 
