@@ -35,8 +35,8 @@ uv run --group lint mypy
 ```
 
 CI runs the same checks. A function that is still too complex carries `# noqa: C901`;
-do not add new ones, split the function instead. `ptzsim.onvif` is excluded from mypy
-(baseline in `pyproject.toml`) until its service mixins declare their attributes.
+do not add new ones, split the function instead. The ONVIF service mixins only use what
+`OnvifServiceBase` declares; a new shared attribute or helper goes there.
 
 Run the `onvif-client` variant as well whenever `ptzsim/onvif.py` changes.
 

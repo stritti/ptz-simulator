@@ -23,7 +23,7 @@ import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from typing import Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs
 from xml.sax.saxutils import escape
 
@@ -210,10 +210,66 @@ def action_failed(subcode: str, reason: str) -> OnvifFault:
 
 
 # ------------------------------------------------------------- service
-class DeviceService:
+Action = Callable[[ET.Element, str], str]
+
+
+class OnvifServiceBase:
+    """What every service mixin may rely on; :class:`OnvifCamera` provides it.
+
+    The mixins below only touch the camera through these attributes and helpers,
+    so mypy can check them and a new service knows what it gets.
+    """
+
+    camera: SimulatedCamera
+    name: str
+    username: Optional[str]
+    password: Optional[str]
+    rtsp_uri: Optional[str]
+    absolute: bool
+    auth: str
+    serial: str
+    endpoint_uuid: uuid.UUID
+    # Which configurations Profile_1 holds (Media Add*/Remove*Configuration)
+    profile_configs: Dict[str, bool]
+    encoder: Dict[str, Any]
+    discoverable: bool
+    hostname: str
+    fixed_scopes: List[str]
+    configurable_scopes: List[str]
+    _stop_timer: Optional[asyncio.TimerHandle]
+
+    @property
+    def state(self) -> st.CameraState:
+        return self.camera.state
+
+    @property
+    def _name_xml(self) -> str:
+        return escape(self.name)
+
+    def _check_profile(self, request: ET.Element, tag: str = "ProfileToken", required: bool = False) -> None:
+        token = text_of(request, tag)
+        if (token is not None or required) and token != PROFILE_TOKEN:
+            raise invalid_arg("ter:NoProfile", f"unknown profile {token}")
+
+    def _check_ptz_profile(self, request: ET.Element) -> None:
+        """PTZ operations need a profile that holds the PTZ configuration (RemovePTZConfiguration)."""
+        self._check_profile(request)
+        if not self.profile_configs["ptz"]:
+            raise invalid_arg("ter:NoPTZProfile", "profile has no PTZ configuration")
+
+    def _require_power(self) -> None:
+        if not self.state.power:
+            raise OnvifFault("ter:Action", "camera in standby", sender=False)
+
+    def _configuration_xml(self, tag: str) -> str:
+        """The PTZ configuration; :class:`PtzService` provides it, the media profile embeds it."""
+        raise NotImplementedError
+
+
+class DeviceService(OnvifServiceBase):
     """Device service operations (``tds`` namespace): capabilities, scopes, network, hostname."""
 
-    def device_actions(self) -> Dict[str, Callable[[ET.Element, str], str]]:
+    def device_actions(self) -> Dict[str, Action]:
         return {
             "GetSystemDateAndTime": self.get_system_date_and_time,
             "GetCapabilities": self.get_capabilities,
@@ -442,10 +498,10 @@ class DeviceService:
             return response("tds", action, body)
         return handler
 
-class MediaService:
+class MediaService(OnvifServiceBase):
     """Media service operations (``trt`` namespace): profile, video source and encoder configurations."""
 
-    def media_actions(self) -> Dict[str, Callable[[ET.Element, str], str]]:
+    def media_actions(self) -> Dict[str, Action]:
         return {
             "GetProfiles": self.get_profiles,
             "GetProfile": self.get_profile,
@@ -672,10 +728,10 @@ class MediaService:
                 f"<tt:Resolution><tt:Width>{VIDEO_WIDTH}</tt:Width><tt:Height>{VIDEO_HEIGHT}</tt:Height></tt:Resolution>"
                 "</trt:VideoSources>")
 
-class PtzService:
+class PtzService(OnvifServiceBase):
     """PTZ service operations (``tptz`` namespace): node, spaces, moves, presets."""
 
-    def ptz_actions(self) -> Dict[str, Callable[[ET.Element, str], str]]:
+    def ptz_actions(self) -> Dict[str, Action]:
         return {
             "GetNodes": self.get_nodes,
             "GetNode": self.get_node,
@@ -800,10 +856,6 @@ class PtzService:
                 f"<tt:Zoom>{'MOVING' if zoom_moving else 'IDLE'}</tt:Zoom></tt:MoveStatus>"
                 f"<tt:UtcTime>{now}</tt:UtcTime></tptz:PTZStatus>")
 
-    def _require_power(self) -> None:
-        if not self.state.power:
-            raise OnvifFault("ter:Action", "camera in standby", sender=False)
-
     def _cancel_timer(self) -> None:
         if self._stop_timer is not None:
             self._stop_timer.cancel()
@@ -906,8 +958,7 @@ class PtzService:
             s.move_pan_tilt_to(pan if pan is not None else s.pan,
                                tilt if tilt is not None else s.tilt, pan_speed, tilt_speed)
         if zoom is not None:
-            s.zoom_to(zoom)
-            s.zoom_target = (s.zoom_target[0], s.zoom_target[1] * zoom_factor)
+            s.zoom_to(zoom, zoom_factor)
         if self.camera.instant:
             s.finish_moves()
 
@@ -982,9 +1033,11 @@ class PtzService:
         return response("tptz", "GetPresets", items)
 
     def _preset_number(self, token: Optional[str]) -> int:
+        if token is None:
+            raise invalid_arg("ter:NoToken", "missing preset token")
         try:
             number = int(token)
-        except (TypeError, ValueError) as err:
+        except ValueError as err:
             raise invalid_arg("ter:NoToken", f"unknown preset {token}") from err
         if not 0 <= number < st.PRESET_COUNT:
             raise invalid_arg("ter:NoToken", f"unknown preset {token}")
@@ -1031,10 +1084,10 @@ class PtzService:
         self.camera.record("ONVIF", f"RemovePreset {number}")
         return response("tptz", "RemovePreset")
 
-class ImagingService:
+class ImagingService(OnvifServiceBase):
     """Imaging service operations (``timg`` namespace): white balance only."""
 
-    def imaging_actions(self) -> Dict[str, Callable[[ET.Element, str], str]]:
+    def imaging_actions(self) -> Dict[str, Action]:
         return {
             "GetImagingSettings": self.get_imaging_settings,
             "SetImagingSettings": self.set_imaging_settings,
@@ -1104,11 +1157,16 @@ class ImagingService:
         return kinds[0]
 
     @staticmethod
-    def _focus_value(elem: ET.Element, tag: str, required: bool = True) -> Optional[float]:
+    def _focus_value(elem: ET.Element, tag: str) -> float:
+        value = ImagingService._optional_focus_value(elem, tag)
+        if value is None:
+            raise OnvifFault("ter:InvalidArgVal", f"missing focus {tag}")
+        return value
+
+    @staticmethod
+    def _optional_focus_value(elem: ET.Element, tag: str) -> Optional[float]:
         text = text_of(elem, tag)
         if text is None:
-            if required:
-                raise OnvifFault("ter:InvalidArgVal", f"missing focus {tag}")
             return None
         try:
             return float(text)
@@ -1152,13 +1210,13 @@ class ImagingService:
                 target = st.clamp(s.focus + distance * (st.FOCUS_MAX - st.FOCUS_MIN),
                                   st.FOCUS_MIN, st.FOCUS_MAX)
                 what = f"relative {distance:+.3f}"
-            speed = self._focus_value(elem, "Speed", required=False)
-            if speed is not None:
-                self._check_focus_range(speed, *FOCUS_SPEED_RANGE, "speed")
+            move_speed = self._optional_focus_value(elem, "Speed")
+            if move_speed is not None:
+                self._check_focus_range(move_speed, *FOCUS_SPEED_RANGE, "speed")
             s.autofocus = False  # everything validated: the request is executed now
             s.focus_to(target)
-            if speed is not None and s.focus_target is not None:
-                s.focus_target = (s.focus_target[0], s.focus_target[1] * st.clamp(speed, 0.05, 1.0))
+            if move_speed is not None and s.focus_target is not None:
+                s.focus_target = (s.focus_target[0], s.focus_target[1] * st.clamp(move_speed, 0.05, 1.0))
             if self.camera.instant:
                 s.finish_moves()
         self.camera.record("ONVIF", f"imaging Move {what}")
@@ -1231,8 +1289,7 @@ class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
         self.rtsp_uri = rtsp_uri
         self.serial = uuid.uuid5(uuid.NAMESPACE_DNS, name).hex[:12].upper()
         self.endpoint_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"ptzsim:{name}")
-        self._stop_timer: Optional[asyncio.TimerHandle] = None
-        # Which configurations Profile_1 holds (Media Add*/Remove*Configuration)
+        self._stop_timer = None
         self.profile_configs = {"source": True, "encoder": True, "ptz": True}
         self.encoder = {"width": VIDEO_WIDTH, "height": VIDEO_HEIGHT, "quality": 5.0,
                         "framerate": VIDEO_FRAMERATE, "bitrate": 2048, "gov": VIDEO_FRAMERATE,
@@ -1244,19 +1301,11 @@ class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
                              "onvif://www.onvif.org/Profile/Streaming", "onvif://www.onvif.org/hardware/ptzsim"]
         self.configurable_scopes = [f"onvif://www.onvif.org/name/{urllib.parse.quote(name)}",
                                     "onvif://www.onvif.org/location/simulator"]
-        self._actions: Dict[str, Callable[[ET.Element, str], str]] = {
+        self._actions: Dict[str, Action] = {
             **self.device_actions(), **self.media_actions(), **self.ptz_actions()}
         # The imaging service reuses operation names of the PTZ service (GetStatus, Stop,
         # Move), so requests in its namespace are dispatched separately.
-        self._imaging_actions: Dict[str, Callable[[ET.Element, str], str]] = self.imaging_actions()
-
-    @property
-    def state(self) -> st.CameraState:
-        return self.camera.state
-
-    @property
-    def _name_xml(self) -> str:
-        return escape(self.name)
+        self._imaging_actions: Dict[str, Action] = self.imaging_actions()
 
     def handle(self, xml_body: bytes, host: str, authorization: Optional[str] = None,
                method: str = "POST", uri: str = "/onvif/device_service") -> Tuple[int, str]:
@@ -1361,21 +1410,11 @@ class OnvifCamera(DeviceService, MediaService, PtzService, ImagingService):
         else:
             if nonce is None or created is None:  # Core spec 5.9.5: both are required
                 raise OnvifFault("ter:NotAuthorized", "digest without nonce/created")
-            digest = hashlib.sha1(base64.b64decode(nonce) + created.encode() + self.password.encode())
+            digest = hashlib.sha1(base64.b64decode(nonce) + created.encode() + (self.password or "").encode())
             ok = base64.b64encode(digest.digest()).decode() == supplied
         if not ok:
             raise OnvifFault("ter:NotAuthorized", "wrong password")
 
-    def _check_profile(self, request: ET.Element, tag: str = "ProfileToken", required: bool = False) -> None:
-        token = text_of(request, tag)
-        if (token is not None or required) and token != PROFILE_TOKEN:
-            raise invalid_arg("ter:NoProfile", f"unknown profile {token}")
-
-    def _check_ptz_profile(self, request: ET.Element) -> None:
-        """PTZ operations need a profile that holds the PTZ configuration (RemovePTZConfiguration)."""
-        self._check_profile(request)
-        if not self.profile_configs["ptz"]:
-            raise invalid_arg("ter:NoPTZProfile", "profile has no PTZ configuration")
 # ------------------------------------------------------------ HTTP server
 async def serve_onvif(onvif: OnvifCamera, host: str, port: int, faults=None, capture=None  # noqa: C901
                        ) -> asyncio.AbstractServer:
@@ -1577,7 +1616,7 @@ class DiscoveryProtocol(asyncio.DatagramProtocol):
         try:
             root = ET.fromstring(data)
             # ElementTree drops prefix declarations, but Types holds prefixed QNames
-            nsmap = {}
+            nsmap: Dict[str, str] = {}
             for _, (prefix, uri) in ET.iterparse(io.BytesIO(data), events=("start-ns",)):
                 nsmap.setdefault(prefix, uri)
         except ET.ParseError:
@@ -1632,6 +1671,8 @@ class DiscoveryProtocol(asyncio.DatagramProtocol):
 
     def _send(self, addr, action: str, item: str, relates_to: str, host: str) -> None:
         body = f"<d:{action}><d:{item}>{self._endpoint(host)}</d:{item}></d:{action}>"
+        if self.transport is None:  # not bound yet (connection_made not called)
+            return
         self.transport.sendto(self._envelope(action, body, relates_to), addr)
 
     def probe_match(self, relates_to: str, host: str) -> str:
