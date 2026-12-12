@@ -238,8 +238,9 @@ plugin is covered as soon as it is registered.
       limits in `state.py`.
 - [ ] Replies and error replies byte for byte as in the specification,
       including when a reply is sent (immediately or after the move).
-- [ ] Serial protocols: reuse the pseudo terminal approach of `serve_pty` in
-      `transports.py`.
+- [ ] Serial protocols: use `PtyPort` from `transports.py` with your own `label`
+      and `faults=ctx.faults, capture=ctx.capture`, so `--latency`/`--loss`/...
+      and `--capture` work for your protocol too.
 - [ ] `camera.record(...)` for each command; `camera.instant` honoured.
 - [ ] Parser unit tests with the examples from the specification, one end-to-end
       test with `ptzsim.testing.serve`.
