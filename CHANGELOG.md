@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.1](https://github.com/stritti/ptz-simulator/compare/v0.11.0...v0.11.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **onvif:** adapt an out-of-range BitrateLimit instead of a fault ([95004b8](https://github.com/stritti/ptz-simulator/commit/95004b8baad21fbb62341e82b3f5d503c0ca1fdb))
+* **pelco:** apply fault injection and capture to Pelco-D over the pty ([cbefd9a](https://github.com/stritti/ptz-simulator/commit/cbefd9aebcf76e0beb968550aa871520fd6526b8))
+
 ## [0.11.0](https://github.com/stritti/ptz-simulator/compare/v0.10.0...v0.11.0) (2026-12-11)
 
 
