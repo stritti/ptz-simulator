@@ -106,6 +106,11 @@ def split_frames(buffer: bytearray) -> List[bytes]:
             del buffer[:1]  # invalid candidate: the next byte may be the real sync
 
 
+def _direction(bits: int, positive: int, negative: int) -> int:
+    """+1, -1 or 0 (stop) from a pair of direction bits."""
+    return 1 if bits & positive else -1 if bits & negative else 0
+
+
 def make_frame(address: int, cmd1: int, cmd2: int, data1: int, data2: int) -> bytes:
     """Build a frame with the checksum appended (helper for clients and tests)."""
     frame = bytes([SYNC, address, cmd1, cmd2, data1, data2])
@@ -175,39 +180,49 @@ class PelcoCamera:
         Cleared direction bits stop their axis; a speed of 0x00 is the slowest
         speed, not a stop (Pelco manual 3.1.2).
         """
+        pan_dir, tilt_dir = _direction(cmd2, PAN_RIGHT, PAN_LEFT), _direction(cmd2, TILT_UP, TILT_DOWN)
+        actions = self._drive_pan_tilt(pan_dir, tilt_dir, data1, data2)
+        actions += self._drive_zoom(cmd2)
+        actions += self._drive_focus(cmd1, cmd2)
+        if cmd1 & (IRIS_OPEN_CMD1 | IRIS_CLOSE_CMD1):
+            actions.append(f"iris {'open' if cmd1 & IRIS_OPEN_CMD1 else 'close'} (not simulated)")
         s = self.state
+        self._restart_runaway_timer(bool(pan_dir or tilt_dir or s.zoom_velocity or s.focus_velocity))
+        self.camera.record("Pelco-D", ", ".join(actions) if actions else "stop all")
+        return self.ack(frame)
+
+    def _drive_pan_tilt(self, pan_dir: int, tilt_dir: int, data1: int, data2: int) -> List[str]:
+        """Pan with the data 1 speed, tilt with the data 2 speed; direction 0 stops the axis."""
+        self.state.drive_pan_tilt(pan_dir, tilt_dir,
+                                  self._speed(data1, st.PAN_SPEED_MAX) if pan_dir else 1,
+                                  self._speed(data2, st.TILT_SPEED_MAX) if tilt_dir else 1)
         actions = []
-        pan_dir = 1 if cmd2 & PAN_RIGHT else -1 if cmd2 & PAN_LEFT else 0
-        tilt_dir = 1 if cmd2 & TILT_UP else -1 if cmd2 & TILT_DOWN else 0
-        s.drive_pan_tilt(pan_dir, tilt_dir,
-                         self._speed(data1, st.PAN_SPEED_MAX) if pan_dir else 1,
-                         self._speed(data2, st.TILT_SPEED_MAX) if tilt_dir else 1)
         if pan_dir:
             actions.append("pan right" if pan_dir > 0 else "pan left")
         if tilt_dir:
             actions.append("tilt up" if tilt_dir > 0 else "tilt down")
-        if cmd2 & ZOOM_TELE or cmd2 & ZOOM_WIDE:
-            # The zoom speed comes from Set Zoom Speed (0x25), not from data 1,
-            # which is the pan speed (5.1.1, 5.2.1).
-            direction = 1 if cmd2 & ZOOM_TELE else -1
-            s.drive_zoom(direction, ZOOM_SPEEDS.get(self.zoom_speed, ZOOM_SPEEDS[ZOOM_SPEED_FALLBACK]))
-            actions.append("zoom tele" if direction > 0 else "zoom wide")
-        else:
-            s.stop_axis("zoom")
-        if cmd2 & FOCUS_FAR or cmd1 & FOCUS_NEAR_CMD1:
-            if s.autofocus:
-                self.camera.record("Pelco-D", "focus ignored (autofocus on)", ok=False)
-            else:
-                direction = -1 if cmd2 & FOCUS_FAR else 1
-                s.drive_focus(direction, FOCUS_SPEEDS.get(self.focus_speed, FOCUS_SPEEDS[FOCUS_SPEED_FALLBACK]))
-                actions.append("focus far" if direction < 0 else "focus near")
-        else:
-            s.stop_axis("focus")
-        if cmd1 & (IRIS_OPEN_CMD1 | IRIS_CLOSE_CMD1):
-            actions.append(f"iris {'open' if cmd1 & IRIS_OPEN_CMD1 else 'close'} (not simulated)")
-        self._restart_runaway_timer(bool(pan_dir or tilt_dir or s.zoom_velocity or s.focus_velocity))
-        self.camera.record("Pelco-D", ", ".join(actions) if actions else "stop all")
-        return self.ack(frame)
+        return actions
+
+    def _drive_zoom(self, cmd2: int) -> List[str]:
+        if not cmd2 & (ZOOM_TELE | ZOOM_WIDE):
+            self.state.stop_axis("zoom")
+            return []
+        # The zoom speed comes from Set Zoom Speed (0x25), not from data 1,
+        # which is the pan speed (5.1.1, 5.2.1).
+        direction = 1 if cmd2 & ZOOM_TELE else -1
+        self.state.drive_zoom(direction, ZOOM_SPEEDS.get(self.zoom_speed, ZOOM_SPEEDS[ZOOM_SPEED_FALLBACK]))
+        return ["zoom tele" if direction > 0 else "zoom wide"]
+
+    def _drive_focus(self, cmd1: int, cmd2: int) -> List[str]:
+        if not (cmd2 & FOCUS_FAR or cmd1 & FOCUS_NEAR_CMD1):
+            self.state.stop_axis("focus")
+            return []
+        if self.state.autofocus:
+            self.camera.record("Pelco-D", "focus ignored (autofocus on)", ok=False)
+            return []
+        direction = -1 if cmd2 & FOCUS_FAR else 1
+        self.state.drive_focus(direction, FOCUS_SPEEDS.get(self.focus_speed, FOCUS_SPEEDS[FOCUS_SPEED_FALLBACK]))
+        return ["focus far" if direction < 0 else "focus near"]
 
     VELOCITY_AXES = tuple(f"{axis}_velocity" for axis in st.AXES)
 
