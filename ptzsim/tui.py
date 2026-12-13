@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
 from . import state as st
-from .display import render_camera, render_network
+from .display import StyledLine, camera_lines, network_lines, split_lines, styled_spans, to_text
 from .viewfinder import CELL_ASPECT, Styles, framed_picture
 from .camera import SimulatedCamera
 
@@ -320,11 +320,17 @@ class TuiController:
         self.message = text
         self._message_error = True
 
+    def styled_frame(self, title: str, log_lines: int = 10) -> List[StyledLine]:
+        """The view content (without the fixed interactive chrome) as styled lines."""
+        if self.current_view == "network":
+            lines = network_lines(title, bind_address=self.bind_address)
+        else:
+            lines = camera_lines(self.camera, title, log_lines=log_lines)
+        return split_lines(lines)  # e.g. a preset name with a line break: one screen row each
+
     def frame(self, title: str, log_lines: int = 10, color: bool = False) -> List[str]:
         """Render view content without the fixed interactive chrome."""
-        if self.current_view == "network":
-            return render_network(title, color=color, bind_address=self.bind_address).splitlines()
-        return render_camera(self.camera, title, color=color, log_lines=log_lines).splitlines()
+        return to_text(self.styled_frame(title, log_lines), color).splitlines()
 
     def layout(self, title: str, width: int, height: int) -> Tuple[List[str], Optional[ViewBox]]:
         """Fit scrollable content between the fixed header, status line and key legend.
@@ -447,11 +453,11 @@ class TuiController:
             return self._help()
         if self.current_view == "camera":
             # The command log takes the rows the rest of the dashboard leaves free.
-            fixed = len(self.frame(title, log_lines=0)) - 1  # without the view title
-            text = self.frame(title, log_lines=max(MIN_LOG_LINES, room - fixed), color=True)
+            fixed = len(self.styled_frame(title, log_lines=0)) - 1  # without the view title
+            styled = self.styled_frame(title, log_lines=max(MIN_LOG_LINES, room - fixed))
         else:
-            text = self.frame(title, color=True)
-        lines = [_parse_ansi(line) for line in text[1:]]  # the view title is in the header
+            styled = self.styled_frame(title)
+        lines = [styled_spans(line) for line in styled[1:]]  # the view title is in the header
         if lines and not lines[0][0]:
             lines = lines[1:]
         return lines
@@ -526,36 +532,6 @@ def _legend() -> List[str]:
         for row in zip(*columns)
     ]
 
-
-SGR_STYLES = {"31": "red", "32": "green"}
-
-
-def _parse_ansi(line: str) -> Line:
-    """Split a line with ANSI colour codes (from ``display``) into text and colour spans."""
-    text, spans = "", []
-    colour: Optional[str] = None
-    flags: List[str] = []
-    for part in re.split(r"(\x1b\[[0-9;]*m)", line):
-        code = re.fullmatch(r"\x1b\[([0-9;]*)m", part)
-        if code:
-            for number in (code.group(1) or "0").split(";"):
-                if number in ("", "0"):
-                    colour, flags = None, []
-                elif number in SGR_STYLES:
-                    colour = SGR_STYLES[number]
-                elif number == "1":
-                    flags.append("bold")
-                elif number == "2":
-                    flags.append("dim")
-            continue
-        if part and (colour or flags):
-            style = "+".join([colour or ""] + flags).lstrip("+")
-            spans.append((len(text), len(part), style))
-        text += part
-    stripped = text.rstrip()
-    spans = [(col, min(length, len(stripped) - col), style)
-             for col, length, style in spans if col < len(stripped)]
-    return stripped, spans
 
 
 def _view_rows(cols: int) -> int:

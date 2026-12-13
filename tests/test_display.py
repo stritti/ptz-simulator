@@ -378,3 +378,34 @@ def test_render_camera_counts_errors():
     assert "Errors" not in display.render_camera(cam, "t", color=False)
     cam.record("TEST", "bad", ok=False)
     assert "Errors: 1" in display.render_camera(cam, "t", color=False)
+
+
+# ------------------------------------------------------------------ styled lines
+def test_styled_lines_render_as_ansi_or_plain_text():
+    line = [("Power: ", ""), ("ON", "green"), ("  ", "")]
+    assert display.to_text([line], color=True) == "Power: \x1b[32mON\x1b[0m  "
+    assert display.to_text([line], color=False) == "Power: ON  "
+
+
+def test_styled_spans_give_columns_without_trailing_space():
+    text, spans = display.styled_spans([(" ", ""), ("00:00:00", "dim"), ("  ", ""), ("error   ", "red"), ("  ", "")])
+    assert text == " 00:00:00  error"
+    assert spans == [(1, 8, "dim"), (11, 5, "red")]
+
+
+def test_camera_view_colours_reach_the_curses_ui_without_ansi():
+    cam = ViscaCamera()
+    cam.state.power = False
+    lines = display.camera_lines(cam, "t")
+    text, spans = display.styled_spans(lines[1])
+    assert text.startswith("Power: STANDBY")
+    assert (7, 7, "red") in spans
+    assert all("\x1b" not in segment for line in lines for segment, _ in line)
+
+
+def test_split_lines_matches_splitlines_and_keeps_styles():
+    lines = [[("Presets", "bold")], [(" *  1: Gate\nNorth", "")], [("a", "red"), ("b\r\nc", "dim")]]
+    split = display.split_lines(lines)
+    assert [display.line_text(line) for line in split] == display.to_text(lines, color=False).splitlines()
+    assert split[-2:] == [[("a", "red"), ("b", "dim")], [("c", "dim")]]
+    assert display.split_lines([[("x\n", "")]]) == [[("x", "")]]
