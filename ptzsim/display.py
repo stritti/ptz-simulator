@@ -9,6 +9,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 import select
 import sys
 import threading
@@ -52,6 +53,29 @@ def rstrip_line(line: StyledLine) -> StyledLine:
             break
         line.pop()
     return line
+
+
+# The characters str.splitlines() breaks at; a preset name may carry one.
+LINE_BREAK = re.compile("\r\n|[\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def split_lines(lines: List[StyledLine]) -> List[StyledLine]:
+    """Break styled lines at embedded line breaks, like ``to_text(lines).splitlines()``."""
+    result: List[StyledLine] = []
+    for line in lines:
+        current: StyledLine = []
+        for text, style in line:
+            parts = LINE_BREAK.split(text)
+            for index, part in enumerate(parts):
+                if index:
+                    result.append(current)
+                    current = []
+                if part:
+                    current.append((part, style))
+        result.append(current)
+    if lines and LINE_BREAK.fullmatch(line_text(lines[-1])[-1:]):
+        result.pop()  # splitlines() drops the empty piece after a final line break
+    return result
 
 
 def to_text(lines: List[StyledLine], color: bool = True) -> str:

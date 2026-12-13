@@ -996,3 +996,12 @@ def test_help_page_and_legend_come_from_the_command_table():
     legend_keys = {key for _, rows in tui_mod.LEGEND for row in rows for key, _ in row}
     assert help_keys == {c.help_keys for c in tui_mod.COMMANDS if c.help_keys}
     assert legend_keys == {c.legend for c in tui_mod.COMMANDS if c.legend}
+
+
+def test_preset_name_with_a_line_break_takes_two_screen_rows():
+    tui, _ = make()
+    tui.state.save_preset(0)
+    tui.state.presets[0].name = "Gate\nNorth"
+    lines = [text for text, _ in tui._content("test", 40)]
+    assert not any("\n" in text for text in lines)
+    assert "North" in lines

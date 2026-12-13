@@ -401,3 +401,11 @@ def test_camera_view_colours_reach_the_curses_ui_without_ansi():
     assert text.startswith("Power: STANDBY")
     assert (7, 7, "red") in spans
     assert all("\x1b" not in segment for line in lines for segment, _ in line)
+
+
+def test_split_lines_matches_splitlines_and_keeps_styles():
+    lines = [[("Presets", "bold")], [(" *  1: Gate\nNorth", "")], [("a", "red"), ("b\r\nc", "dim")]]
+    split = display.split_lines(lines)
+    assert [display.line_text(line) for line in split] == display.to_text(lines, color=False).splitlines()
+    assert split[-2:] == [[("a", "red"), ("b", "dim")], [("c", "dim")]]
+    assert display.split_lines([[("x\n", "")]]) == [[("x", "")]]

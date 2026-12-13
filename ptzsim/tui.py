@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
 from . import state as st
-from .display import StyledLine, camera_lines, network_lines, styled_spans, to_text
+from .display import StyledLine, camera_lines, network_lines, split_lines, styled_spans, to_text
 from .viewfinder import CELL_ASPECT, Styles, framed_picture
 from .camera import SimulatedCamera
 
@@ -323,8 +323,10 @@ class TuiController:
     def styled_frame(self, title: str, log_lines: int = 10) -> List[StyledLine]:
         """The view content (without the fixed interactive chrome) as styled lines."""
         if self.current_view == "network":
-            return network_lines(title, bind_address=self.bind_address)
-        return camera_lines(self.camera, title, log_lines=log_lines)
+            lines = network_lines(title, bind_address=self.bind_address)
+        else:
+            lines = camera_lines(self.camera, title, log_lines=log_lines)
+        return split_lines(lines)  # e.g. a preset name with a line break: one screen row each
 
     def frame(self, title: str, log_lines: int = 10, color: bool = False) -> List[str]:
         """Render view content without the fixed interactive chrome."""
