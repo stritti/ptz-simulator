@@ -5,11 +5,8 @@
 
 from __future__ import annotations
 
-import json
-import logging
-import os
-from dataclasses import asdict, dataclass, field
-from typing import Dict, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Protocol, Tuple
 
 # Position limits in VISCA units (modelled on common Sony / PTZOptics cameras).
 PAN_MIN, PAN_MAX = -2448, 2448  # 0xF670 .. 0x0990, approx. +-170 deg
@@ -69,38 +66,10 @@ class Preset:
     name: Optional[str] = None
 
 
-PRESET_FILE_VERSION = 1
+class PresetSink(Protocol):
+    """Where the camera saves its presets after a change (e.g. :class:`ptzsim.presets.PresetStore`)."""
 
-
-def presets_to_json(presets: Dict[int, Preset]) -> str:
-    """Serialise presets for a preset file (see :meth:`CameraState.use_preset_file`)."""
-    data = {"version": PRESET_FILE_VERSION,
-            "presets": {str(n): asdict(p) for n, p in sorted(presets.items())}}
-    return json.dumps(data, indent=2) + "\n"
-
-
-def presets_from_json(text: str) -> Dict[int, Preset]:
-    """Parse a preset file; raises ValueError for a malformed file or a preset out of range."""
-    try:
-        data = json.loads(text)
-        items = data["presets"].items()
-        presets = {}
-        for key, value in items:
-            number = int(key)
-            name = value.get("name")
-            if name is not None and not isinstance(name, str):
-                raise ValueError(f"preset {number}: name must be a string")
-            if not 0 <= number < PRESET_COUNT:
-                raise ValueError(f"preset {number} out of range 0..{PRESET_COUNT - 1}")
-            presets[number] = Preset(
-                pan=clamp(float(value["pan"]), PAN_MIN, PAN_MAX),
-                tilt=clamp(float(value["tilt"]), TILT_MIN, TILT_MAX),
-                zoom=clamp(float(value["zoom"]), ZOOM_MIN, ZOOM_MAX),
-                focus=clamp(float(value["focus"]), FOCUS_MIN, FOCUS_MAX),
-                name=name)
-    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"malformed preset file: {exc}") from exc
-    return presets
+    def save(self, presets: Dict[int, Preset]) -> None: ...
 
 
 @dataclass
@@ -126,8 +95,8 @@ class CameraState:
 
     presets: Dict[int, Preset] = field(default_factory=dict)
     last_preset: Optional[int] = None
-    # When set, presets are loaded from and written to this JSON file (--preset-file).
-    preset_file: Optional[str] = None
+    # When set, every preset change is saved to it (--preset-file, see ptzsim.presets).
+    preset_store: Optional[PresetSink] = None
     home_position: Tuple[float, float] = (0.0, 0.0)
 
     preset_speed_mode: str = "separate"  # "separate" or "common"
@@ -229,44 +198,33 @@ class CameraState:
         if name is None and old is not None:
             name = old.name
         self.presets[number] = Preset(self.pan, self.tilt, self.zoom, self.focus, name=name)
-        self._write_preset_file()
+        self._presets_changed()
 
     def free_preset_number(self) -> Optional[int]:
         return next((n for n in range(PRESET_COUNT) if n not in self.presets), None)
 
     def clear_preset(self, number: int) -> None:
         if self.presets.pop(number, None) is not None:
-            self._write_preset_file()
+            self._presets_changed()
 
     def use_preset_file(self, path: str) -> None:
-        """Load the presets from ``path`` (if it exists) and write every change back to it.
+        """Load the presets from ``path`` (if it exists) and save every change back to it.
 
-        This keeps presets across simulator restarts. A missing file starts with no
-        presets and is created at the first save.
+        Shorthand for :meth:`use_preset_store` with a :class:`ptzsim.presets.PresetStore`.
         """
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                self.presets = presets_from_json(f.read())
-        # Fail at start-up, not at the first save, when the file cannot be written.
-        directory = os.path.dirname(os.path.abspath(path))
-        if not os.path.isdir(directory):
-            raise OSError(f"preset file directory {directory} does not exist")
-        if not os.access(directory, os.W_OK) or (os.path.exists(path) and not os.access(path, os.W_OK)):
-            raise OSError(f"preset file {path} is not writable")
-        self.preset_file = path
+        from .presets import PresetStore
 
-    def _write_preset_file(self) -> None:
-        if self.preset_file is None:
-            return
-        tmp = self.preset_file + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(presets_to_json(self.presets))
-            os.replace(tmp, self.preset_file)  # never leave a half-written file behind
-        except OSError as err:
-            # The camera keeps the preset (the protocol command succeeded); only the
-            # copy on disk is stale, so report it instead of failing the command.
-            logging.getLogger("ptzsim").error("cannot write preset file %s: %s", self.preset_file, err)
+        store = PresetStore(path)
+        self.presets = store.load()
+        self.preset_store = store
+
+    def use_preset_store(self, store: PresetSink) -> None:
+        """Save every preset change to ``store`` from now on."""
+        self.preset_store = store
+
+    def _presets_changed(self) -> None:
+        if self.preset_store is not None:
+            self.preset_store.save(self.presets)
 
     def recall_speed(self, number: int) -> float:
         """Preset drive speed as a fraction of the maximum, from the speed settings."""

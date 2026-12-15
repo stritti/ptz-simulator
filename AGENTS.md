@@ -139,7 +139,7 @@ the PR is merged; a renamed PR title re-runs the check automatically.
   `moving_axes` (no axis still moving), `assert_no_errors` / `rejected` (rejected
   commands from the command log) and `assert_at_preset` / `preset_position` (presets).
   Presets store the exact, unrounded position; `--preset-file` persists them as JSON
-  (`CameraState.use_preset_file`).
+  (`ptzsim/presets.py`: `PresetStore`; `CameraState.use_preset_file` is the shorthand).
 - `ptzsim/camera.py` — `SimulatedCamera`: the one camera all protocols share (its
   `CameraState`, the command log with `record()`, `instant`, the device address shown
   on the dashboard). Protocol adapters get it and never depend on each other.
