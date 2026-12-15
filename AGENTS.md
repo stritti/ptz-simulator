@@ -181,6 +181,7 @@ the PR is merged; a renamed PR title re-runs the check automatically.
   the scene run `uv run --with numpy python scripts/scene_docs.py --images`
   (`tests/test_scene_docs.py` fails while the tables are out of date).
 - `ptzsim/cli.py` — `serve` and `send`; picks TUI, `--view-only` dashboard or `--no-tui`.
+- `ptzsim/client.py` — the VISCA client behind `ptzsim send` (`send_packets`, also used by the tests).
 
 ## ONVIF interoperability
 
