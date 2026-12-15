@@ -124,7 +124,7 @@ class ImagingService(OnvifServiceBase):
                 what = "stop"
             else:
                 # ONVIF speed 0..1 (sign = direction) onto the VISCA focus speed steps 0..7
-                step = max(0, round(abs(speed) * 8) - 1)
+                step = max(0, round(abs(speed) * st.ZOOM_FOCUS_SPEED_STEPS) - 1)
                 s.drive_focus(1 if speed > 0 else -1, step)
                 what = f"continuous {speed:+.2f}"
         else:
@@ -146,7 +146,7 @@ class ImagingService(OnvifServiceBase):
             s.autofocus = False  # everything validated: the request is executed now
             s.focus_to(target)
             if move_speed is not None and s.focus_target is not None:
-                s.focus_target = (s.focus_target[0], s.focus_target[1] * st.clamp(move_speed, 0.05, 1.0))
+                s.focus_target = (s.focus_target[0], s.focus_target[1] * st.clamp(move_speed, st.MIN_SPEED_FACTOR, 1.0))
             if self.camera.instant:
                 s.finish_moves()
         self.camera.record("ONVIF", f"imaging Move {what}")

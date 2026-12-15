@@ -18,7 +18,7 @@ from typing import Callable, List, Optional
 
 from . import state as st
 from .state import CameraState
-from .camera import SimulatedCamera, hexdump
+from .camera import SimulatedCamera, call_later_if_running, hexdump
 
 SYNC = 0xFF
 FRAME_LEN = 7
@@ -233,14 +233,10 @@ class PelcoCamera:
             self._runaway = None
         if not moving:
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return  # no event loop (unit tests): nothing can fire later
         # Remember the velocities this drive set: only those are stopped later, so a
         # move another protocol started in the meantime is left alone.
         owned = {axis: getattr(self.state, axis) for axis in self.VELOCITY_AXES}
-        self._runaway = loop.call_later(RUNAWAY_TIMEOUT, self._runaway_stop, owned)
+        self._runaway = call_later_if_running(RUNAWAY_TIMEOUT, self._runaway_stop, owned)
 
     def _runaway_stop(self, owned: Optional[dict] = None) -> None:
         self._runaway = None

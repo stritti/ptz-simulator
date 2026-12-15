@@ -13,12 +13,26 @@ instance; none of them depends on another protocol.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque, Optional
+from typing import Any, Callable, Deque, Optional
 
 from .state import CameraState
+
+
+def call_later_if_running(delay: float, callback: Callable[..., Any], *args: Any) -> Optional[asyncio.TimerHandle]:
+    """Schedule ``callback(*args)`` on the running event loop after ``delay`` seconds.
+
+    Returns None without a running loop (unit tests that call a protocol handler
+    directly): nothing could fire later anyway.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return loop.call_later(delay, callback, *args)
 
 LOG_SIZE = 200  # entries kept in the command log and in the error log
 

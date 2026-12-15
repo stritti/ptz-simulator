@@ -27,6 +27,10 @@ TILT_SPEED_MAX = 0x17
 PAN_TILT_UNITS_PER_SPEED_STEP = 60.0  # units/s per speed step
 ZOOM_UNITS_PER_SPEED_STEP = 1600.0  # units/s per zoom speed step (p = 0..7)
 FOCUS_UNITS_PER_SPEED_STEP = 4000.0
+ZOOM_FOCUS_SPEED_STEPS = 8  # VISCA variable zoom/focus speed p = 0..7
+ZOOM_FULL_SPEED = ZOOM_FOCUS_SPEED_STEPS * ZOOM_UNITS_PER_SPEED_STEP  # units/s at the highest step
+FOCUS_FULL_SPEED = ZOOM_FOCUS_SPEED_STEPS * FOCUS_UNITS_PER_SPEED_STEP
+MIN_SPEED_FACTOR = 0.05  # slowest fraction of full speed a protocol speed (0..1) maps to
 
 PRESET_COUNT = 100  # VISCA preset numbers 00..63 hex (Sony list: 0..99), shown as 1..100
 # Preset drive speed 01..32 hex (1..50 in the Sony list); the doc gives no factory default.
@@ -209,7 +213,7 @@ class CameraState:
     def zoom_to(self, zoom: float, speed_factor: float = 1.0) -> None:
         """Zoom to ``zoom`` at full speed, or at ``speed_factor`` (0..1) of it."""
         self.zoom_velocity = 0.0
-        self.zoom_target = (clamp(zoom, ZOOM_MIN, ZOOM_MAX), 8 * ZOOM_UNITS_PER_SPEED_STEP * speed_factor)
+        self.zoom_target = (clamp(zoom, ZOOM_MIN, ZOOM_MAX), ZOOM_FULL_SPEED * speed_factor)
 
     def drive_focus(self, direction: int, speed: int) -> None:
         self.focus_target = None
@@ -217,7 +221,7 @@ class CameraState:
 
     def focus_to(self, focus: float) -> None:
         self.focus_velocity = 0.0
-        self.focus_target = (clamp(focus, FOCUS_MIN, FOCUS_MAX), 8 * FOCUS_UNITS_PER_SPEED_STEP)
+        self.focus_target = (clamp(focus, FOCUS_MIN, FOCUS_MAX), FOCUS_FULL_SPEED)
 
     def save_preset(self, number: int, name: Optional[str] = None) -> None:
         """Store the current position exactly (not rounded), so a recall returns to it."""
@@ -282,11 +286,9 @@ class CameraState:
             return False
         if speed is None:
             speed = self.recall_speed(number)
-        speed = clamp(speed, 0.05, 1.0)
+        speed = clamp(speed, MIN_SPEED_FACTOR, 1.0)
         self.move_pan_tilt_to(preset.pan, preset.tilt, PAN_SPEED_MAX * speed, TILT_SPEED_MAX * speed)
-        self.zoom_to(preset.zoom)
-        if self.zoom_target is not None:
-            self.zoom_target = (self.zoom_target[0], self.zoom_target[1] * speed)
+        self.zoom_to(preset.zoom, speed)
         if not self.autofocus:
             self.focus_to(preset.focus)
         self.last_preset = number
