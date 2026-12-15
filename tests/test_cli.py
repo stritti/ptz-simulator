@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 
 from ptzsim import cli
-from ptzsim.cli import DEFAULT_PORTS, _is_final, build_parser, main, send_packets
+from ptzsim.cli import DEFAULT_PORTS, build_parser, main
+from ptzsim.client import collect_replies, is_final, send_packets
 from ptzsim.testing import free_port, serve
+from ptzsim.transports import SONY_HEADER
 from ptzsim.visca import parse_hex
 
 
@@ -48,20 +50,20 @@ def test_send_parser_defaults():
     (b"\x90", False),
 ])
 def test_is_final(reply, final):
-    assert _is_final(reply) is final
+    assert is_final(reply) is final
 
 
 def test_collect_replies_timeout_ack_final_and_eof():
     a, b = socket.socketpair()
     try:
         a.settimeout(0.05)
-        assert cli._collect_replies(a, datagram=False, sony=False) == []  # nothing arrives: timeout
+        assert collect_replies(a, datagram=False, sony=False) == []  # nothing arrives: timeout
         b.sendall(parse_hex("90 41 FF"))  # ACK is not final
-        assert cli._collect_replies(a, datagram=False, sony=False) == [parse_hex("90 41 FF")]
+        assert collect_replies(a, datagram=False, sony=False) == [parse_hex("90 41 FF")]
         b.sendall(parse_hex("90 50 00 FF"))
-        assert cli._collect_replies(a, datagram=False, sony=False) == [parse_hex("90 50 00 FF")]  # final stops
+        assert collect_replies(a, datagram=False, sony=False) == [parse_hex("90 50 00 FF")]  # final stops
         b.close()
-        assert cli._collect_replies(a, datagram=False, sony=False) == []  # EOF ends the stream
+        assert collect_replies(a, datagram=False, sony=False) == []  # EOF ends the stream
     finally:
         a.close()
         b.close()
@@ -76,7 +78,7 @@ def test_collect_replies_treats_connection_reset_like_eof():
         # close with SO_LINGER 0: the peer gets RST instead of EOF (e.g. --disconnect-after)
         b.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         b.close()
-        assert cli._collect_replies(a, datagram=False, sony=False) == [parse_hex("90 41 FF")]
+        assert collect_replies(a, datagram=False, sony=False) == [parse_hex("90 41 FF")]
     finally:
         a.close()
         b.close()
@@ -87,7 +89,7 @@ def test_collect_replies_splits_multiple_replies_in_one_chunk():
     try:
         a.settimeout(0.05)
         b.sendall(parse_hex("90 41 FF 90 50 FF"))
-        assert cli._collect_replies(a, datagram=False, sony=False) == [parse_hex("90 41 FF"), parse_hex("90 50 FF")]
+        assert collect_replies(a, datagram=False, sony=False) == [parse_hex("90 41 FF"), parse_hex("90 50 FF")]
     finally:
         a.close()
         b.close()
@@ -98,13 +100,13 @@ def test_collect_replies_datagram_strips_sony_header_and_times_out():
     try:
         a.settimeout(0.05)
         payload = parse_hex("90 50 FF")
-        b.sendall(cli.SONY_HEADER.pack(0x0111, len(payload), 1) + payload)
-        assert cli._collect_replies(a, datagram=True, sony=True) == [payload]
+        b.sendall(SONY_HEADER.pack(0x0111, len(payload), 1) + payload)
+        assert collect_replies(a, datagram=True, sony=True) == [payload]
         ack = parse_hex("90 41 FF")
-        b.sendall(cli.SONY_HEADER.pack(0x0111, len(ack), 2) + ack)
-        assert cli._collect_replies(a, datagram=True, sony=True) == [ack]  # ACK: wait for more, then timeout
+        b.sendall(SONY_HEADER.pack(0x0111, len(ack), 2) + ack)
+        assert collect_replies(a, datagram=True, sony=True) == [ack]  # ACK: wait for more, then timeout
         b.sendall(parse_hex("90 50 FF"))
-        assert cli._collect_replies(a, datagram=True, sony=False) == [parse_hex("90 50 FF")]  # raw VISCA
+        assert collect_replies(a, datagram=True, sony=False) == [parse_hex("90 50 FF")]  # raw VISCA
     finally:
         a.close()
         b.close()

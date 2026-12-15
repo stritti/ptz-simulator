@@ -14,6 +14,7 @@ import pytest
 from ptzsim import state as st
 from ptzsim.cli import main
 from ptzsim.pelco import PelcoCamera, make_frame
+from ptzsim.presets import presets_from_json
 from ptzsim.testing import assert_at_preset, free_port, preset_position, serve
 from ptzsim.transports import SONY_HEADER, SONY_VISCA_COMMAND
 from ptzsim.visca import ViscaCamera, parse_hex
@@ -134,7 +135,7 @@ def test_missing_preset_file_starts_empty_and_is_created_on_first_save(tmp_path)
 ])
 def test_malformed_preset_file_is_rejected(tmp_path, content):
     with pytest.raises(ValueError):
-        st.presets_from_json(content)
+        presets_from_json(content)
     path = tmp_path / "bad.json"
     path.write_text(content)
     with pytest.raises(SystemExit):  # argparse error before anything starts
@@ -204,3 +205,19 @@ def test_visca_and_onvif_presets_end_to_end_with_a_preset_file(tmp_path):
 
     asyncio.run(first_run())
     asyncio.run(second_run())
+
+
+def test_camera_state_saves_every_preset_change_to_its_store():
+    saved = []
+
+    class Store:
+        def save(self, presets):
+            saved.append(sorted(presets))
+
+    s = st.CameraState()
+    s.use_preset_store(Store())
+    s.save_preset(3)
+    s.save_preset(7)
+    s.clear_preset(3)
+    s.clear_preset(3)  # nothing to clear: no save
+    assert saved == [[3], [3, 7], [7]]

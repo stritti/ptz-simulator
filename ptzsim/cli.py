@@ -1,24 +1,27 @@
 # SPDX-FileCopyrightText: 2026 Stephan Strittmatter
 # SPDX-License-Identifier: MIT
 
-"""Command line entry point: ``ptzsim serve`` and ``ptzsim send``."""
+"""Command line entry point: ``ptzsim serve`` and ``ptzsim send`` (the client lives in ``client.py``)."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import logging
-import socket
 import sys
-from typing import List, Optional
+from typing import Any, Awaitable, Coroutine, Dict, List, Optional
 
 from . import faults, protocol
 from .display import dashboard, log_printer
 from .state import CameraState
-from .transports import SONY_HEADER, SONY_VISCA_COMMAND, SONY_VISCA_INQUIRY, Simulator
+from .client import send_packets
+from .transports import Simulator
 from .camera import SimulatedCamera
 from .visca import ViscaCamera, hexdump, parse_hex
 from .network import get_resolved_addresses, format_network_info_for_startup
+
+log = logging.getLogger("ptzsim")
+LOG_FILE = "ptzsim.log"
 
 # Default ports of the port-based plugins, taken from the plugin registry.
 DEFAULT_PORTS = {p.name: p.default_port for p in protocol.plugins()
@@ -55,66 +58,75 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _serve(args: argparse.Namespace) -> None:  # noqa: C901
+async def _serve(args: argparse.Namespace) -> None:
     injector, capture = faults.from_args(args)
     camera = SimulatedCamera(instant=args.instant)
     if args.preset_file:
         camera.state.use_preset_file(args.preset_file)
-    visca = ViscaCamera(camera, address=args.address)
-    sim = Simulator(visca, faults=injector, capture=capture)
+    sim = Simulator(ViscaCamera(camera, address=args.address), faults=injector, capture=capture)
     ctx = protocol.ServeContext(camera, sim, args, faults=injector, capture=capture)
     try:
         await ctx.start_plugins()
         title = " | ".join(str(e) for e in ctx.endpoints)
-        ports = ctx.ports()
-        logging.getLogger("ptzsim").info("listening: %s", title)
-        loop = asyncio.get_running_loop()
-
-        # Show network information
-        if args.host == "0.0.0.0":
-            resolved = await loop.run_in_executor(None, get_resolved_addresses, args.host)
-            if resolved:
-                addr_str = ", ".join(resolved[:3])
-                if len(resolved) > 3:
-                    addr_str += f", +{len(resolved) - 3} more"
-                logging.getLogger("ptzsim").info("Available on: %s", addr_str)
-
-        # Show full network info on startup
-        network_info = await loop.run_in_executor(None, format_network_info_for_startup, args.host)
-        for line in network_info.split("\n"):
-            if line:
-                logging.getLogger("ptzsim").info(line)
-
-        if args.no_tui:
-            view = log_printer(camera, bind_address=args.host, ports=ports)
-        elif args.view_only or not _interactive_terminal():
-            notice = None if args.view_only else _curses_hint()
-            if notice:
-                logging.getLogger("ptzsim").warning(notice)
-            view = dashboard(camera, title, bind_address=args.host, ports=ports, notice=notice)
-        else:
-            from .tui import interactive
-
-            view = interactive(camera, title, bind_address=args.host)
-        tasks = [asyncio.ensure_future(sim.run()), asyncio.ensure_future(view)]
-        # The replay runs alongside; only the simulator and the view decide when to stop.
-        replay_task = None
-        if args.script:
-            replay_task = asyncio.ensure_future(
-                faults.replay(sim, args.script, capture, onvif=faults.onvif_camera(ctx)))
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        if replay_task is not None:
-            replay_task.cancel()
-        for task in pending:
-            task.cancel()
-        for task in done:
-            task.result()  # re-raise errors from the simulator or the view
+        log.info("listening: %s", title)
+        await _log_startup_info(args.host)
+        view = _choose_view(args, camera, title, ctx.ports())
+        replay = faults.replay(sim, args.script, capture, onvif=faults.onvif_camera(ctx)) if args.script else None
+        await _run_until_first_done(sim.run(), view, replay)
     finally:
         ctx.stop_plugins()
         if injector is not None:
             injector.shutdown()  # cancel delayed replies before closing the capture
         if capture is not None:
             capture.close()
+
+
+async def _log_startup_info(host: str) -> None:
+    """Log where clients can reach the camera (the lookups may block, so they run in an executor)."""
+    loop = asyncio.get_running_loop()
+    if host == "0.0.0.0":
+        resolved = await loop.run_in_executor(None, get_resolved_addresses, host)
+        if resolved:
+            addr_str = ", ".join(resolved[:3])
+            if len(resolved) > 3:
+                addr_str += f", +{len(resolved) - 3} more"
+            log.info("Available on: %s", addr_str)
+    network_info = await loop.run_in_executor(None, format_network_info_for_startup, host)
+    for line in network_info.split("\n"):
+        if line:
+            log.info(line)
+
+
+def _choose_view(args: argparse.Namespace, camera: SimulatedCamera, title: str,
+                 ports: Dict[str, int]) -> Coroutine[Any, Any, None]:
+    """The log printer (--no-tui), the read-only dashboard, or the keyboard UI."""
+    if args.no_tui:
+        return log_printer(camera, bind_address=args.host, ports=ports)
+    if args.view_only or not _interactive_terminal():
+        notice = None if args.view_only else _curses_hint()
+        if notice:
+            log.warning(notice)
+        return dashboard(camera, title, bind_address=args.host, ports=ports, notice=notice)
+    from .tui import interactive
+
+    return interactive(camera, title, bind_address=args.host)
+
+
+async def _run_until_first_done(simulator: Awaitable[Any], view: Awaitable[Any],
+                                replay: Optional[Awaitable[Any]] = None) -> None:
+    """Run the simulator and the view until one of them ends; re-raise its error.
+
+    The replay (--script) runs alongside; only the simulator and the view decide when to stop.
+    """
+    tasks = [asyncio.ensure_future(simulator), asyncio.ensure_future(view)]
+    replay_task = asyncio.ensure_future(replay) if replay is not None else None
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    if replay_task is not None:
+        replay_task.cancel()
+    for task in pending:
+        task.cancel()
+    for task in done:
+        task.result()  # re-raise errors from the simulator or the view
 
 
 def _has_curses() -> bool:
@@ -139,85 +151,19 @@ def _curses_hint() -> Optional[str]:
             "showing the read-only dashboard instead.")
 
 
-def send_packets(packets: List[bytes], host: str, port: int, proto: str, timeout: float) -> List[bytes]:
-    """Send packets to a camera and return all replies received (helper for manual tests)."""
-    replies: List[bytes] = []
-    if proto == "tcp":
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            for packet in packets:
-                try:
-                    sock.sendall(packet)
-                except ConnectionError:  # camera hung up (e.g. --disconnect-after)
-                    break
-                replies += _collect_replies(sock, datagram=False, sony=False)
-        return replies
-
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.settimeout(timeout)
-        for seq, packet in enumerate(packets, start=1):
-            if proto == "sony":
-                kind = SONY_VISCA_INQUIRY if len(packet) > 1 and packet[1] == 0x09 else SONY_VISCA_COMMAND
-                packet = SONY_HEADER.pack(kind, len(packet), seq) + packet
-            sock.sendto(packet, (host, port))
-            replies += _collect_replies(sock, datagram=True, sony=proto == "sony")
-    return replies
-
-
-def _collect_replies(sock: socket.socket, datagram: bool, sony: bool) -> List[bytes]:
-    """Collect replies until the socket timeout or a final reply (completion, inquiry answer, error)."""
-    replies: List[bytes] = []
-    buffer = bytearray()
-    while True:
-        try:
-            data = sock.recvfrom(1024)[0] if datagram else sock.recv(1024)
-        except socket.timeout:
-            break
-        except ConnectionError:  # reset by the peer: same as EOF here
-            break
-        if not data:
-            break
-        if sony:
-            data = data[SONY_HEADER.size:]
-        if datagram:
-            replies.append(data)
-        else:
-            buffer.extend(data)
-            while 0xFF in buffer:
-                end = buffer.index(0xFF)
-                replies.append(bytes(buffer[: end + 1]))
-                del buffer[: end + 1]
-        if replies and _is_final(replies[-1]):
-            break
-    return replies
-
-
-def _is_final(reply: bytes) -> bool:
-    """Completion, inquiry answer or error ends a request; an ACK (y0 4z) does not."""
-    return len(reply) >= 2 and reply[1] & 0xF0 in (0x50, 0x60) or reply[:1] == b"\x88"
-
-
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "serve":
-        try:  # validate the test-tooling options before starting anything
-            faults.config_from_args(args)
-            if args.script:
-                faults.check_script(args)
-            if args.preset_file:  # a malformed preset file fails here, not after startup
-                CameraState().use_preset_file(args.preset_file)
-        except (ValueError, OSError) as err:
-            parser.error(str(err))
     if args.command == "send":
-        port = args.port or DEFAULT_PORTS[args.proto]
-        packets = [parse_hex(p) for p in args.packets]
-        for reply in send_packets(packets, args.host, port, args.proto, args.timeout):
-            print(hexdump(reply))
-        return 0
-
+        return _send(args)
+    try:
+        _check_serve_args(args)
+    except (ValueError, OSError) as err:
+        parser.error(str(err))
     level = logging.DEBUG if args.verbose else logging.INFO
-    logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(message)s",
-                        stream=sys.stderr if args.no_tui else open("ptzsim.log", "a"))
+    # With a dashboard on the terminal, log messages go to ptzsim.log (logging closes the file at exit).
+    target: Dict[str, Any] = {"stream": sys.stderr} if args.no_tui else {"filename": LOG_FILE}
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(message)s", **target)
     try:
         asyncio.run(_serve(args))
     except KeyboardInterrupt:
@@ -225,6 +171,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (RuntimeError, OSError) as err:
         print(f"ptzsim: {err}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _check_serve_args(args: argparse.Namespace) -> None:
+    """Validate the test-tooling options and the preset file before starting anything."""
+    faults.config_from_args(args)
+    if args.script:
+        faults.check_script(args)
+    if args.preset_file:  # a malformed preset file fails here, not after startup
+        CameraState().use_preset_file(args.preset_file)
+
+
+def _send(args: argparse.Namespace) -> int:
+    """``ptzsim send``: send the packets and print every reply."""
+    port = args.port or DEFAULT_PORTS[args.proto]
+    packets = [parse_hex(p) for p in args.packets]
+    for reply in send_packets(packets, args.host, port, args.proto, args.timeout):
+        print(hexdump(reply))
     return 0
 
 

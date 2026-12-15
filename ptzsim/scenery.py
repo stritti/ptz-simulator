@@ -162,24 +162,7 @@ class Landmark:
         # Offset of the cell from the character's centre, in cells (-0.5 .. 0.5 = centre).
         sx = (u - col - 0.5) * self.px / dx if dx else 0.0
         sy = (v - row - 0.5) * self.px * ART_ASPECT / dy if dy else 0.0
-        # Half-open with a little slack, so exactly one cell holds the centre even when
-        # it falls on a cell border.
-        mid_x, mid_y = -0.5 + EPS < sx <= 0.5 + EPS, -0.5 + EPS < sy <= 0.5 + EPS
-        shown = None
-        if ch in H_LINES:
-            shown = ch if mid_y else None
-        elif ch in V_LINES:
-            shown = ch if mid_x else None
-        elif ch in CORNERS:
-            arms = CORNERS[ch]
-            if mid_x and mid_y:
-                shown = ch
-            elif mid_y and ("r" if sx > 0 else "l") in arms:
-                shown = "━"
-            elif mid_x and ("d" if sy > 0 else "u") in arms:
-                shown = "┃"
-        elif mid_x and mid_y:
-            shown = ch
+        shown = _stretched(ch, sx, sy)
         if shown is not None:
             return shown, self.paint(shown)
         # Around a letter the sign board shows; next to a frame line it is open.
@@ -201,6 +184,31 @@ class Landmark:
         az = self.az - self.width / 2 + (col + 0.5) * self.px
         el = self.top - (row + 0.5) * self.px * ART_ASPECT
         return (az + 180.0) % 360.0 - 180.0, el
+
+
+def _stretched(ch: str, sx: float, sy: float) -> Optional[str]:
+    """What a cell shows of art character ``ch`` at offset sx/sy (in cells) from its centre.
+
+    Lines stretch along their direction, corners along their arms; any other
+    character (text) appears once, in the centre cell. None: the cell stays empty.
+    """
+    # Half-open with a little slack, so exactly one cell holds the centre even when
+    # it falls on a cell border.
+    mid_x, mid_y = -0.5 + EPS < sx <= 0.5 + EPS, -0.5 + EPS < sy <= 0.5 + EPS
+    if ch in H_LINES:
+        return ch if mid_y else None
+    if ch in V_LINES:
+        return ch if mid_x else None
+    if ch in CORNERS:
+        arms = CORNERS[ch]
+        if mid_x and mid_y:
+            return ch
+        if mid_y and ("r" if sx > 0 else "l") in arms:
+            return "━"
+        if mid_x and ("d" if sy > 0 else "u") in arms:
+            return "┃"
+        return None
+    return ch if mid_x and mid_y else None
 
 
 def _beam(rows: int, top: int) -> Tuple[str, ...]:

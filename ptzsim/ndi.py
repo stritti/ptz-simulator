@@ -98,7 +98,7 @@ class NdiPtzController:
     def _ntk_ptz_zoom_speed(self, a) -> str:
         speed = self._num(a, "zoom_speed", -1, 1)
         self.state.zoom_target = None
-        self.state.zoom_velocity = speed * 8 * st.ZOOM_UNITS_PER_SPEED_STEP
+        self.state.zoom_velocity = speed * st.ZOOM_FULL_SPEED
         return "zoom stop" if speed == 0 else f"zoom speed {speed:+.2f}"
 
     # --------------------------------------------------------------- focus
@@ -115,7 +115,7 @@ class NdiPtzController:
         speed = self._num(a, "distance", -1, 1)
         self.state.autofocus = False
         self.state.focus_target = None
-        self.state.focus_velocity = speed * 8 * st.FOCUS_UNITS_PER_SPEED_STEP
+        self.state.focus_velocity = speed * st.FOCUS_FULL_SPEED
         return "focus stop" if speed == 0 else f"focus speed {speed:+.2f}"
 
     # ------------------------------------------------------------- presets

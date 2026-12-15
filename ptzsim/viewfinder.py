@@ -94,38 +94,49 @@ def _picture(s: st.CameraState, cols: int, rows: int) -> Tuple[List[str], Styles
                 row.append(hit[0])
                 style.append(hit[1].term)
                 continue
-            if _on_line(el, 360, dy):
-                ch = HORIZON
-            elif el < POST_TOP and _on_line(az, POST_SPACING, dx):
-                ch = POST
-            elif fine_grid and (_on_line(az, 1, dx) or _on_line(el, 1, dy)):
-                ch = FINE
-            elif el > 0:
-                ch = STAR if _on_line(az, 5, dx) and _on_line(el, 5, dy) else SKY
-            else:
-                checker = (int(az // 5) + int(el // 5)) % 2
-                ch = GROUND_A if checker else GROUND_B
+            ch = _background_char(az, el, dx, dy, fine_grid)
             row.append(ch)
             style.append(STYLES.get(ch))
         grid.append(row)
         styles.append(style)
 
-    # Angle labels above the posts.
-    label_row = round(cy - (LABEL_ELEVATION - s.tilt_degrees) / dy)
-    if 0 <= label_row < rows:
-        first = int((s.pan_degrees - fov) // POST_SPACING) * POST_SPACING
-        for angle in range(first, int(s.pan_degrees + fov) + POST_SPACING, POST_SPACING):
-            label = f"{angle}°"
-            col = round(cx + (angle - s.pan_degrees) / dx) - len(label) // 2
-            for i, ch in enumerate(label):
-                if 0 <= col + i < cols:
-                    grid[label_row][col + i] = ch
-                    styles[label_row][col + i] = None
-
+    _draw_angle_labels(grid, styles, s, fov, dx, dy)
     if rows and cols:
         grid[cy][cx] = CROSS
         styles[cy][cx] = STYLES[CROSS]
     return ["".join(row) for row in grid], styles
+
+
+def _background_char(az: float, el: float, dx: float, dy: float, fine_grid: bool) -> str:
+    """The scenery behind the landmarks at az/el: horizon, posts, grid, sky or ground."""
+    if _on_line(el, 360, dy):
+        return HORIZON
+    if el < POST_TOP and _on_line(az, POST_SPACING, dx):
+        return POST
+    if fine_grid and (_on_line(az, 1, dx) or _on_line(el, 1, dy)):
+        return FINE
+    if el > 0:
+        return STAR if _on_line(az, 5, dx) and _on_line(el, 5, dy) else SKY
+    checker = (int(az // 5) + int(el // 5)) % 2
+    return GROUND_A if checker else GROUND_B
+
+
+def _draw_angle_labels(grid: List[List[str]], styles: Styles, s: st.CameraState,
+                       fov: float, dx: float, dy: float) -> None:
+    """Write the pan angle labels above the posts into ``grid``."""
+    rows, cols = len(grid), len(grid[0]) if grid else 0
+    cx, cy = cols // 2, rows // 2
+    label_row = round(cy - (LABEL_ELEVATION - s.tilt_degrees) / dy)
+    if not 0 <= label_row < rows:
+        return
+    first = int((s.pan_degrees - fov) // POST_SPACING) * POST_SPACING
+    for angle in range(first, int(s.pan_degrees + fov) + POST_SPACING, POST_SPACING):
+        label = f"{angle}°"
+        col = round(cx + (angle - s.pan_degrees) / dx) - len(label) // 2
+        for i, ch in enumerate(label):
+            if 0 <= col + i < cols:
+                grid[label_row][col + i] = ch
+                styles[label_row][col + i] = None
 
 
 def framed_view(s: st.CameraState, cols: int, rows: int) -> List[str]:

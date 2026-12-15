@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import functools
 import ipaddress
+import logging
 import socket
 import sys
 from typing import Dict, List, Optional, Tuple
+
+log = logging.getLogger("ptzsim")
 
 IFF_UP, IFF_LOOPBACK, IFF_RUNNING = 0x1, 0x8, 0x40  # same values on Linux, macOS and the BSDs
 
@@ -52,7 +55,8 @@ def get_hostname_and_fqdn() -> Tuple[str, str]:
         hostname = socket.gethostname()
         fqdn = socket.getfqdn()
         return hostname, fqdn
-    except Exception:
+    except (OSError, UnicodeError) as err:
+        log.debug("could not determine the hostname: %s", err)
         return "unknown", "unknown"
 
 
@@ -186,32 +190,34 @@ def get_network_addresses(
 
 
 
+def _resolve_hostname_addresses() -> List[Tuple[int, str]]:
+    """(family, address) pairs this host's name resolves to, first occurrence only.
+
+    Empty when the name does not resolve (no DNS, no /etc/hosts entry).
+    """
+    try:
+        addr_info = socket.getaddrinfo(socket.gethostname(), None)
+    except (OSError, UnicodeError) as err:  # socket.gaierror is an OSError
+        log.debug("could not resolve the hostname: %s", err)
+        return []
+    seen: Dict[str, int] = {}
+    for family, _socktype, _proto, _canonname, sockaddr in addr_info:
+        seen.setdefault(str(sockaddr[0]), family)
+    return [(family, addr) for addr, family in seen.items()]
+
+
 @functools.lru_cache(maxsize=1)
 def _get_all_interfaces_fallback() -> Dict[str, InterfaceInfo]:
     """Startup DNS snapshot when getifaddrs is unavailable."""
-    interfaces_info: Dict[str, InterfaceInfo] = {}
-    hostname = socket.gethostname()
-
-    try:
-        addr_info = socket.getaddrinfo(hostname, None)
-        main_iface = InterfaceInfo("hostname-resolution")
-
-        seen_addrs = set()
-        for family, _socktype, _proto, _canonname, sockaddr in addr_info:
-            addr = str(sockaddr[0])
-            if addr not in seen_addrs:
-                seen_addrs.add(addr)
-                if family == socket.AF_INET:
-                    main_iface.add_ipv4(addr)
-                elif family == socket.AF_INET6:
-                    main_iface.add_ipv6(addr)
-
-        if main_iface.ipv4_addresses or main_iface.ipv6_addresses:
-            interfaces_info["hostname"] = main_iface
-    except Exception:
-        pass
-
-    return interfaces_info
+    main_iface = InterfaceInfo("hostname-resolution")
+    for family, addr in _resolve_hostname_addresses():
+        if family == socket.AF_INET:
+            main_iface.add_ipv4(addr)
+        elif family == socket.AF_INET6:
+            main_iface.add_ipv6(addr)
+    if main_iface.ipv4_addresses or main_iface.ipv6_addresses:
+        return {"hostname": main_iface}
+    return {}
 
 
 @functools.lru_cache(maxsize=None)
@@ -221,34 +227,15 @@ def _get_network_addresses_fallback(
 ) -> Dict[str, List[str]]:
     """Startup DNS snapshot of reachable addresses when getifaddrs is unavailable."""
     addresses: Dict[str, List[str]] = {}
-
-    try:
-        # Try to get the hostname and resolve it
-        hostname = socket.gethostname()
-
-        # Get all addresses for this hostname
-        try:
-            addr_info = socket.getaddrinfo(hostname, None)
-            unique_addrs = set()
-            for family, _socktype, _proto, _canonname, sockaddr in addr_info:
-                addr = str(sockaddr[0])
-                if bind_address == "0.0.0.0" or addr == bind_address:
-                    if family == socket.AF_INET:
-                        unique_addrs.add(addr)
-                    elif family == socket.AF_INET6 and include_ipv6 and "%" not in addr:
-                        unique_addrs.add(addr)
-
-            if unique_addrs:
-                addresses["hostname"] = sorted(list(unique_addrs))
-        except (socket.gaierror, OSError):
-            pass
-
-        # Also add the bind address if it's specific
-        if bind_address != "0.0.0.0" and bind_address not in str(addresses.values()):
-            addresses["bound"] = [bind_address]
-    except Exception:
-        pass
-
+    found = sorted(addr for family, addr in _resolve_hostname_addresses()
+                   if (bind_address == "0.0.0.0" or addr == bind_address)
+                   and (family == socket.AF_INET
+                        or (family == socket.AF_INET6 and include_ipv6 and "%" not in addr)))
+    if found:
+        addresses["hostname"] = found
+    # A specific bind address is reachable even when the hostname does not resolve to it.
+    if bind_address != "0.0.0.0" and bind_address not in found:
+        addresses["bound"] = [bind_address]
     return addresses
 
 

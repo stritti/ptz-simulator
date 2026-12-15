@@ -5,19 +5,28 @@
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 from xml.sax.saxutils import escape
 
 from . import state as st
+from .camera import call_later_if_running
 from .onvif_common import (DEFAULT_CONTINUOUS_TIMEOUT, PT_POSITION_SPACE, PT_SPEED_SPACE, PT_TRANSLATION_SPACE,
                            PT_VELOCITY_SPACE, PTZ_CONFIG_TOKEN, PTZ_NODE_TOKEN, SUPPORTED_SPACES, TIMEOUT_RANGE,
                            ZOOM_POSITION_SPACE, ZOOM_SPEED_SPACE, ZOOM_TRANSLATION_SPACE, ZOOM_VELOCITY_SPACE, Action,
                            OnvifFault, OnvifServiceBase, xml_float, action_failed, find, invalid_arg, pan_from_onvif,
                            pan_to_onvif, parse_duration, response, text_of, tilt_from_onvif, tilt_to_onvif,
                            zoom_from_onvif, zoom_to_onvif)
+
+
+def _check_range(values: Tuple[Optional[float], ...], low: float, high: float, subcode: str, reason: str) -> None:
+    """env:Sender / ter:InvalidArgVal / ``subcode`` when a given value lies outside [low, high].
+
+    Each operation passes its own subcode, as the PTZ specification defines it.
+    """
+    if any(v is not None and not low <= v <= high for v in values):
+        raise invalid_arg(subcode, reason)
 
 
 class PtzService(OnvifServiceBase):
@@ -174,8 +183,7 @@ class PtzService(OnvifServiceBase):
         self._check_spaces(request, "Speed", "speed")
         sx, sy = self._xy(find(request, "Speed", "PanTilt"))
         sz, _ = self._xy(find(request, "Speed", "Zoom"))
-        if any(v is not None and not 0.0 <= v <= 1.0 for v in (sx, sy, sz)):
-            raise invalid_arg("ter:InvalidSpeed", "speed outside the generic speed space [0, 1]")
+        _check_range((sx, sy, sz), 0.0, 1.0, "ter:InvalidSpeed", "speed outside the generic speed space [0, 1]")
         return sx, sy, sz
 
     def _speeds(self, request: ET.Element) -> Tuple[float, float, float]:
@@ -183,7 +191,7 @@ class PtzService(OnvifServiceBase):
         sx, sy, sz = self._speed_values(request)
         pan = st.PAN_SPEED_MAX * st.clamp(sx if sx is not None else 1.0, 0.0, 1.0)
         tilt = st.TILT_SPEED_MAX * st.clamp(sy if sy is not None else 1.0, 0.0, 1.0)
-        return max(pan, 1.0), max(tilt, 1.0), st.clamp(sz if sz is not None else 1.0, 0.05, 1.0)
+        return max(pan, 1.0), max(tilt, 1.0), st.clamp(sz if sz is not None else 1.0, st.MIN_SPEED_FACTOR, 1.0)
 
     def continuous_move(self, request, host) -> str:
         self._check_ptz_profile(request)
@@ -192,8 +200,7 @@ class PtzService(OnvifServiceBase):
         self._check_spaces(request, "Velocity", "velocity")
         vx, vy = self._xy(find(request, "Velocity", "PanTilt"))
         vz, _ = self._xy(find(request, "Velocity", "Zoom"))
-        if any(v is not None and not -1.0 <= v <= 1.0 for v in (vx, vy, vz)):
-            raise invalid_arg("ter:InvalidVelocity", "velocity outside the generic space [-1, 1]")
+        _check_range((vx, vy, vz), -1.0, 1.0, "ter:InvalidVelocity", "velocity outside the generic space [-1, 1]")
         timeout_text = text_of(request, "Timeout")
         timeout = parse_duration(timeout_text) if timeout_text else DEFAULT_CONTINUOUS_TIMEOUT
         if not TIMEOUT_RANGE[0] <= timeout <= TIMEOUT_RANGE[1]:
@@ -205,15 +212,10 @@ class PtzService(OnvifServiceBase):
             s.tilt_velocity = vy * st.TILT_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP
         if vz is not None:
             s.zoom_target = None
-            s.zoom_velocity = vz * 8 * st.ZOOM_UNITS_PER_SPEED_STEP
+            s.zoom_velocity = vz * st.ZOOM_FULL_SPEED
 
         self._cancel_timer()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-        if loop is not None and timeout > 0:
-            self._stop_timer = loop.call_later(timeout, self._timeout_stop)
+        self._stop_timer = call_later_if_running(timeout, self._timeout_stop)
 
         parts = [f"pan {vx:+.2f} tilt {vy:+.2f}"] if find(request, "Velocity", "PanTilt") is not None else []
         if vz is not None:
@@ -264,8 +266,8 @@ class PtzService(OnvifServiceBase):
         speeds = self._speeds(request)
         x, y = self._xy(find(request, "Position", "PanTilt"))
         z, _ = self._xy(find(request, "Position", "Zoom"))
-        if any(v is not None and not -1.0 <= v <= 1.0 for v in (x, y)) or (z is not None and not 0.0 <= z <= 1.0):
-            raise invalid_arg("ter:InvalidPosition", "position outside the generic space")
+        _check_range((x, y), -1.0, 1.0, "ter:InvalidPosition", "position outside the generic space")
+        _check_range((z,), 0.0, 1.0, "ter:InvalidPosition", "position outside the generic space")
         self._cancel_timer()
         self._move_to(pan_from_onvif(x) if x is not None else None,
                       tilt_from_onvif(y) if y is not None else None,
@@ -284,8 +286,7 @@ class PtzService(OnvifServiceBase):
         dz, _ = self._xy(find(request, "Translation", "Zoom"))
         # The generic translation spaces span [-1, 1]; a translation that leads past
         # the end stops are clipped at the border (5.3.2), larger values are faults.
-        if any(v is not None and not -1.0 <= v <= 1.0 for v in (dx, dy, dz)):
-            raise invalid_arg("ter:InvalidTranslation", "translation outside the generic space [-1, 1]")
+        _check_range((dx, dy, dz), -1.0, 1.0, "ter:InvalidTranslation", "translation outside the generic space [-1, 1]")
         self._cancel_timer()
         base_pan = s.pan_target[0] if s.pan_target else s.pan
         base_tilt = s.tilt_target[0] if s.tilt_target else s.tilt
