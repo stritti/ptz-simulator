@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/stritti/ptz-simulator/compare/v0.11.1...v0.12.0) (2026-12-22)
+
+
+### Features
+
+* skills added ([a3d9c1e](https://github.com/stritti/ptz-simulator/commit/a3d9c1e1c0abdc6198fb0509c4dd07d5b2582d18))
+
 ## [0.11.1](https://github.com/stritti/ptz-simulator/compare/v0.11.0...v0.11.1) (2026-12-12)
 
 
