@@ -159,10 +159,21 @@ class CameraState:
 
     def drive_pan_tilt(self, pan_dir: int, tilt_dir: int, pan_speed: int, tilt_speed: int) -> None:
         """Continuous move. Directions are -1, 0 or +1."""
+        self.set_pan_tilt_velocity(pan_dir * pan_speed * PAN_TILT_UNITS_PER_SPEED_STEP,
+                                   tilt_dir * tilt_speed * PAN_TILT_UNITS_PER_SPEED_STEP)
+
+    def set_pan_tilt_velocity(self, pan_velocity: float, tilt_velocity: float) -> None:
+        """Continuous move in units per second; ends any absolute move or pan/tilt reset."""
         self.pan_target = self.tilt_target = None
         self.calibration.clear()
-        self.pan_velocity = pan_dir * pan_speed * PAN_TILT_UNITS_PER_SPEED_STEP
-        self.tilt_velocity = tilt_dir * tilt_speed * PAN_TILT_UNITS_PER_SPEED_STEP
+        self.pan_velocity = pan_velocity
+        self.tilt_velocity = tilt_velocity
+
+    def cancel_calibration(self) -> None:
+        """End a running pan/tilt reset where the head is, so another command takes over."""
+        if self.calibration:
+            self.calibration.clear()
+            self.pan_target = self.tilt_target = None
 
     def move_pan_tilt_to(self, pan: float, tilt: float, pan_speed: float, tilt_speed: float) -> None:
         self.calibration.clear()

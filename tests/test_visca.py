@@ -336,3 +336,19 @@ def test_pan_tilt_reset_is_stopped_by_a_new_move():
     cam.state.tick(0.1)
     cam.handle(parse_hex("81 01 06 01 01 01 03 03 FF"))  # pan/tilt stop
     assert not cam.state.calibrating and not cam.state.busy
+
+
+def test_pan_tilt_reset_is_ended_by_other_protocols():
+    # ONVIF ContinuousMove / NDI pan-tilt speed use set_pan_tilt_velocity, Pelco-D
+    # position set calls cancel_calibration: the reset must not resume afterwards.
+    cam = ViscaCamera()
+    cam.handle(parse_hex("81 01 06 05 FF"))
+    cam.state.tick(0.1)
+    cam.state.set_pan_tilt_velocity(0.0, 0.0)
+    cam.state.tick(0.1)
+    assert not cam.state.calibrating and not cam.state.moving
+    cam.handle(parse_hex("81 01 06 05 FF"))
+    cam.state.cancel_calibration()
+    cam.state.pan_target = (500.0, 1000.0)
+    cam.state.tick(0.1)
+    assert not cam.state.calibrating and cam.state.tilt_target is None and cam.state.pan_target is not None
