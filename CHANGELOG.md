@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.0](https://github.com/stritti/ptz-simulator/compare/v0.11.1...v0.12.0) (2026-12-27)
+
+
+### Features
+
+* skills added ([a3d9c1e](https://github.com/stritti/ptz-simulator/commit/a3d9c1e1c0abdc6198fb0509c4dd07d5b2582d18))
+
+
+### Bug Fixes
+
+* **visca:** address replies to the sender, check 0p data and simulate pan/tilt reset ([9527b61](https://github.com/stritti/ptz-simulator/commit/9527b61f3c67b1b21650f6f5bbd94a6af7a67600))
+* **visca:** end a pan/tilt reset when onvif, ndi or pelco-d take over pan/tilt ([c4bbb9d](https://github.com/stritti/ptz-simulator/commit/c4bbb9d49199e067360f9102c4218beea7eb19fe))
+
 ## [0.11.1](https://github.com/stritti/ptz-simulator/compare/v0.11.0...v0.11.1) (2026-12-12)
 
 
