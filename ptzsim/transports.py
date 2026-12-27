@@ -256,7 +256,13 @@ class SonyViscaIpProtocol(UdpProtocol):
             self.sim.capture_rx("Sony VISCA/IP", peer, data, note="short datagram", replay=False)
             return
         payload_type, length, sequence = SONY_HEADER.unpack_from(data)
-        payload = data[SONY_HEADER.size:SONY_HEADER.size + length]
+        payload = data[SONY_HEADER.size:]
+        if length == 0 or length != len(payload):
+            # The length field must give the real payload size (Sony "VISCA over IP").
+            self.sim.capture_rx("Sony VISCA/IP", peer, data, note="payload length mismatch", replay=False)
+            self._control_error(addr, sequence, ERROR_MESSAGE_TYPE,
+                                f"payload length field {length} but {len(payload)} payload bytes")
+            return
 
         if payload_type == SONY_CONTROL_COMMAND:
             # 0x01 = RESET of the sequence number; answer with an ACK.

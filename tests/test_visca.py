@@ -283,3 +283,56 @@ def test_two_sockets_then_buffer_full():
 
 def test_cancel_with_invalid_socket(cam):
     assert send(cam, "81 23 FF") == [parse_hex("90 63 05 FF")]
+
+
+@pytest.mark.parametrize("header, reply", [("81", "90"), ("A1", "92"), ("F1", "97")])
+def test_replies_go_to_the_sending_controller(header, reply):
+    # Header 1SSS0RRR: the reply's receiver bits are the sender of the request.
+    cam = ViscaCamera(instant=True)
+    assert send(cam, f"{header} 01 06 04 FF") == [parse_hex(f"{reply} 41 FF"), parse_hex(f"{reply} 51 FF")]
+    assert send(cam, f"{header} 09 04 00 FF") == [parse_hex(f"{reply} 50 02 FF")]
+    assert send(cam, f"{header} 01 04 07 08 FF") == [parse_hex(f"{reply} 60 02 FF")]
+
+
+@pytest.mark.parametrize("command", [
+    "81 01 04 47 10 00 00 00 FF",  # zoom direct
+    "81 01 04 38 03 FF 81 01 04 48 01 00 F0 00 FF",  # focus direct (manual focus first)
+    "81 01 04 43 00 00 18 00 FF",  # red gain
+    "81 01 7E 04 1C 20 00 FF",  # common preset speed
+    "81 01 06 02 18 14 00 00 10 00 00 00 00 00 FF",  # absolute pan/tilt
+])
+def test_data_bytes_with_a_high_nibble_are_a_syntax_error(command):
+    cam = ViscaCamera(instant=True)
+    replies = [r.data for packet in split_packets(bytearray(parse_hex(command))) for r in cam.handle(packet)]
+    assert replies[-1] == SYNTAX_ERROR
+
+
+def test_pan_tilt_reset_runs_to_the_end_stops_and_back():
+    cam = ViscaCamera()
+    cam.state.pan, cam.state.tilt = 100.0, 50.0
+    replies = cam.handle(parse_hex("81 01 06 05 FF"))
+    assert [r.data for r in replies] == [ACK, DONE]
+    assert [r.after_motion for r in replies] == [False, True]
+    assert replies[1].axes == frozenset(("pan", "tilt"))
+    assert send(cam, "81 09 06 10 FF") == [parse_hex("90 50 10 00 FF")]  # initializing
+    seen = set()
+    for _ in range(200):
+        cam.state.tick(0.1)
+        seen.add(cam.state.position()[:2])
+    assert (st.PAN_MAX, st.TILT_MAX) in seen and (st.PAN_MIN, st.TILT_MIN) in seen
+    assert not cam.state.busy and cam.state.position()[:2] == (100, 50)
+    assert send(cam, "81 09 06 10 FF") == [parse_hex("90 50 28 00 FF")]
+
+
+def test_pan_tilt_reset_is_immediate_with_instant(cam):
+    cam.state.pan = 200.0
+    assert send(cam, "81 01 06 05 FF") == [ACK, DONE]
+    assert not cam.state.busy and not cam.state.calibrating and cam.state.position()[0] == 200
+
+
+def test_pan_tilt_reset_is_stopped_by_a_new_move():
+    cam = ViscaCamera()
+    cam.handle(parse_hex("81 01 06 05 FF"))
+    cam.state.tick(0.1)
+    cam.handle(parse_hex("81 01 06 01 01 01 03 03 FF"))  # pan/tilt stop
+    assert not cam.state.calibrating and not cam.state.busy

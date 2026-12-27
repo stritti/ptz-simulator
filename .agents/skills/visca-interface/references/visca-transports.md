@@ -12,8 +12,10 @@ SPDX-License-Identifier: MIT
   (`88 30 0w FF` → reply `88 30 0(w+1) FF`).
 - Packet: header byte `0x80 | target address` (camera 1 = `0x81`), payload bytes, always
   terminated by `0xFF`.
-- Replies come from `(address + 8) << 4`: camera 1 answers with `0x90`, camera 2 with
-  `0xA0` (Sony VISCA over IP fixes the address to 1, so replies are always `0x90`).
+- Reply header `1SSS0RRR`: sender = camera address, receiver = sender of the request.
+  Camera 1 answers controller 0 with `0x90`, camera 2 with `0xA0`; controller 2
+  (`A1 ...`) gets `0x92` from camera 1 (Sony VISCA over IP fixes camera 1 and
+  controller 0, so replies are always `0x90`).
 - Broadcast packets start with `0x88` (e.g. IF_Clear `88 01 00 01 FF`) and get **no ACK**.
 
 ## VISCA over IP (Sony, UDP 52381)
@@ -34,7 +36,8 @@ bytes 8+    raw VISCA packet (8x ... FF)
   and reset the stored sequence number.
 - A repeated sequence number is not executed again → control reply `0x0201` + `0F 01`.
 - Payload type not matching the packet (inquiry sent as command or vice versa) →
-  control reply `0x0201` + `0F 02`.
+  control reply `0x0201` + `0F 02`; so is a payload length field that is 0 or differs
+  from the real payload size.
 - A message answered with a VISCA error was not performed, so its retransmission with the
   same sequence number **is** executed again (the error clears the stored sequence).
 - Over IP the camera address is fixed to 1: any address is accepted, replies always come
@@ -66,7 +69,9 @@ completes at once. Inquiries and IF_Clear do not use a socket.
 
 Reply `90 50` + two status bytes + `FF`: pan/tilt status reports "initialization
 completes" (`20 00`) plus "operating" (`04 00`) or "operations complete" (`08 00`) and
-the end-stop bits.
+the end-stop bits. During a pan/tilt reset (`8x 01 06 05 FF`) it reports
+"initializing" (`10 00`): the head runs to both end stops and back, the completion
+follows at the end.
 
 ## Value ranges (classic BRC/EVI/Axis command set)
 

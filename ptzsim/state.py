@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Protocol, Tuple
+from typing import Dict, List, Optional, Protocol, Tuple
 
 # Position limits in VISCA units (modelled on common Sony / PTZOptics cameras).
 PAN_MIN, PAN_MAX = -2448, 2448  # 0xF670 .. 0x0990, approx. +-170 deg
@@ -98,6 +98,8 @@ class CameraState:
     # When set, every preset change is saved to it (--preset-file, see ptzsim.presets).
     preset_store: Optional[PresetSink] = None
     home_position: Tuple[float, float] = (0.0, 0.0)
+    # Pan/tilt reset (calibration run): the current goal first, then the ones still to visit.
+    calibration: List[Tuple[float, float]] = field(default_factory=list)
 
     preset_speed_mode: str = "separate"  # "separate" or "common"
     preset_speeds: Dict[int, int] = field(default_factory=dict)
@@ -115,7 +117,14 @@ class CameraState:
 
     def axes_busy(self, axes) -> bool:
         """True while one of ``axes`` ("pan", "tilt", "zoom", "focus") has a target."""
+        if self.calibration and ("pan" in axes or "tilt" in axes):
+            return True
         return any(getattr(self, f"{axis}_target") is not None for axis in axes)
+
+    @property
+    def calibrating(self) -> bool:
+        """True while a pan/tilt reset runs to the end stops and back."""
+        return bool(self.calibration)
 
     @property
     def moving(self) -> bool:
@@ -141,6 +150,8 @@ class CameraState:
         """Stop continuous motion and any pending target of one axis."""
         setattr(self, f"{axis}_velocity", 0.0)
         setattr(self, f"{axis}_target", None)
+        if axis in ("pan", "tilt"):
+            self.calibration.clear()
 
     def stop_pan_tilt(self) -> None:
         self.stop_axis("pan")
@@ -149,16 +160,27 @@ class CameraState:
     def drive_pan_tilt(self, pan_dir: int, tilt_dir: int, pan_speed: int, tilt_speed: int) -> None:
         """Continuous move. Directions are -1, 0 or +1."""
         self.pan_target = self.tilt_target = None
+        self.calibration.clear()
         self.pan_velocity = pan_dir * pan_speed * PAN_TILT_UNITS_PER_SPEED_STEP
         self.tilt_velocity = tilt_dir * tilt_speed * PAN_TILT_UNITS_PER_SPEED_STEP
 
     def move_pan_tilt_to(self, pan: float, tilt: float, pan_speed: float, tilt_speed: float) -> None:
+        self.calibration.clear()
+        self._move_pan_tilt(pan, tilt, pan_speed, tilt_speed)
+
+    def _move_pan_tilt(self, pan: float, tilt: float, pan_speed: float, tilt_speed: float) -> None:
         self.pan_velocity = self.tilt_velocity = 0.0
         self.pan_target = (clamp(pan, PAN_MIN, PAN_MAX), pan_speed * PAN_TILT_UNITS_PER_SPEED_STEP)
         self.tilt_target = (clamp(tilt, TILT_MIN, TILT_MAX), tilt_speed * PAN_TILT_UNITS_PER_SPEED_STEP)
 
     def home(self) -> None:
         self.move_pan_tilt_to(*self.home_position, PAN_SPEED_MAX, TILT_SPEED_MAX)
+
+    def reset_pan_tilt(self) -> None:
+        """Pan/tilt reset: run to both end stops at full speed, then back to where it was."""
+        back = (self.pan, self.tilt)
+        self.move_pan_tilt_to(PAN_MAX, TILT_MAX, PAN_SPEED_MAX, TILT_SPEED_MAX)
+        self.calibration = [(PAN_MAX, TILT_MAX), (PAN_MIN, TILT_MIN), back]
 
     def set_home(self) -> None:
         self.home_position = (self.pan, self.tilt)
@@ -256,6 +278,8 @@ class CameraState:
         """Stop the absolute moves of ``axes``; the axes stay where they are."""
         for axis in axes:
             setattr(self, f"{axis}_target", None)
+            if axis in ("pan", "tilt"):
+                self.calibration.clear()
 
     def stop_all(self) -> None:
         for axis in AXES:
@@ -263,6 +287,10 @@ class CameraState:
 
     def finish_moves(self) -> None:
         """Jump straight to all targets (used in --instant mode and tests)."""
+        if self.calibration:
+            self.pan, self.tilt = self.calibration[-1]
+            self.calibration.clear()
+            self.pan_target = self.tilt_target = None
         for axis in AXES:
             target = getattr(self, f"{axis}_target")
             if target is not None:
@@ -275,6 +303,10 @@ class CameraState:
         for axis in AXES:
             low, high = LIMITS[axis]
             setattr(self, axis, self._step(axis, getattr(self, f"{axis}_velocity"), dt, low, high))
+        if self.calibration and self.pan_target is None and self.tilt_target is None:
+            self.calibration.pop(0)
+            if self.calibration:
+                self._move_pan_tilt(*self.calibration[0], PAN_SPEED_MAX, TILT_SPEED_MAX)
 
     def _step(self, name: str, velocity: float, dt: float, low: float, high: float) -> float:
         current = getattr(self, name)

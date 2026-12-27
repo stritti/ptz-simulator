@@ -714,7 +714,7 @@ moves the completion is sent once the axes of that command have reached the targ
 | Separate preset speed (01–32 hex) | `8x 01 7E 01 0B pp qq FF` |
 | Pan/tilt drive (up, down, left, right, diagonal, stop) | `8x 01 06 01 VV WW XX YY FF` |
 | Pan/tilt absolute / relative | `8x 01 06 02/03 VV WW 0Y0Y0Y0Y 0Z0Z0Z0Z FF` |
-| Home / reset | `8x 01 06 04 FF` / `8x 01 06 05 FF` |
+| Home / reset (calibration run to the end stops and back) | `8x 01 06 04 FF` / `8x 01 06 05 FF` |
 | Command cancel | `8x 2z FF` (z = socket) |
 | IF_Clear | `8x 01 00 01 FF`, `88 01 00 01 FF` |
 | Address set (takes address w, answers `88 30 0w+1 FF`) | `88 30 0w FF` |
@@ -737,7 +737,16 @@ both sockets, so no completion follows.
 Errors: syntax error `90 60 02 FF`, not executable `90 6z 41 FF` (e.g. standby,
 preset not set, or manual focus `04 08`/`04 48` while auto focus is on). Pan/tilt status
 reports "initialization completes" (`20 00`) plus "operating" (`04 00`) or
-"operations complete" (`08 00`) and the end-stop bits. In absolute/relative moves
+"operations complete" (`08 00`) and the end-stop bits. Pan/tilt reset `06 05`
+reinitializes the mechanism like a real camera: the head runs to both end stops at
+full speed and back to where it was, the status reports "initializing" (`10 00`)
+meanwhile, and the completion follows at the end (`--instant`: at once). Data bytes
+written `0p` in the command list (positions, gains, common preset speed) must have a
+zero high nibble, otherwise the reply is a syntax error.
+
+Replies are addressed to the sender: the header `1SSS0RRR` of a reply carries the
+camera address as sender and the sender of the request as receiver, so a serial
+controller with address 2 (`A1 ...`) gets `92 ...` replies. In absolute/relative moves
 tilt speed `00` means "same as pan", and both 4- and 5-digit coordinates are
 accepted (classic BRC/EVI/Axis and newer Sony models).
 
@@ -746,7 +755,8 @@ command `RESET` (`02 00`) is acknowledged with `02 01 ... 01` and resets the
 sequence number; replies carry the sequence number of the request. A repeated
 sequence number is not executed again and answered with control reply `0F 01`, a
 payload type that does not match the packet (inquiry sent as command or vice versa)
-with `0F 02`. A message that was answered with a VISCA error was not performed, so
+with `0F 02`, as is a payload length field that is 0 or does not match the
+payload size. A message that was answered with a VISCA error was not performed, so
 its retransmission with the same sequence number is executed again. The camera address is fixed to 1 over IP: any address is accepted and
 replies always come from `90`.
 
