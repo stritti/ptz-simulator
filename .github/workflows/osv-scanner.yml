@@ -20,7 +20,7 @@ jobs:
   scan-pr:
     name: Scan for vulnerabilities introduced by the PR
     if: github.event_name == 'pull_request'
-    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@v2.7.1"
+    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@v2.8.1"
     permissions:
       actions: read
       contents: read
