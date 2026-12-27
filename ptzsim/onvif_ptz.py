@@ -207,9 +207,8 @@ class PtzService(OnvifServiceBase):
             raise invalid_arg("ter:TimeoutNotSupported", f"timeout {timeout:g}s outside PT0.1S..PT60S")
         vx, vy = vx or 0.0, vy or 0.0
         if find(request, "Velocity", "PanTilt") is not None:
-            s.pan_target = s.tilt_target = None
-            s.pan_velocity = vx * st.PAN_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP
-            s.tilt_velocity = vy * st.TILT_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP
+            s.set_pan_tilt_velocity(vx * st.PAN_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP,
+                                    vy * st.TILT_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP)
         if vz is not None:
             s.zoom_target = None
             s.zoom_velocity = vz * st.ZOOM_FULL_SPEED

@@ -70,6 +70,9 @@ def parse_hex(text: str) -> bytes:
 
 
 def decode_nibbles(data: bytes, signed: bool = False) -> int:
+    """Value of ``0p 0q ..`` data bytes; a byte with a set high nibble is a syntax error."""
+    if any(b & 0xF0 for b in data):
+        raise ViscaError(ViscaError.SYNTAX, f"data byte not of the form 0p: {hexdump(data)}")
     value = 0
     for b in data:
         value = (value << 4) | (b & 0x0F)
@@ -111,6 +114,7 @@ class ViscaCamera:
             camera = SimulatedCamera(camera, instant=instant)
         self.camera = camera
         self.address = address
+        self._controller = 0  # sender address of the packet being handled
         self._pan_tilt_instructed = False  # for the "operation complete" status bits
         # Busy command sockets and the axes their completion waits for.
         self.sockets: Dict[int, FrozenSet[str]] = {}
@@ -161,7 +165,9 @@ class ViscaCamera:
     # ---------------------------------------------------------------- replies
     @property
     def _reply_header(self) -> int:
-        return (self.address + 8) << 4  # camera 1 answers with 0x90
+        # Header 1SSS0RRR: the camera is the sender, the requesting controller the
+        # receiver, so camera 1 answers controller 0 with 0x90 and controller 2 with 0x92.
+        return ((self.address | 0x08) << 4) | self._controller
 
     def _ack(self, socket: int) -> bytes:
         return bytes([self._reply_header, 0x40 | socket, TERMINATOR])
@@ -195,11 +201,13 @@ class ViscaCamera:
         """Process one VISCA packet and return the replies to send."""
         self.camera.command_count += 1
         self._socket = SOCKET
+        self._controller = 0
         if len(packet) < 3 or packet[-1] != TERMINATOR or not packet[0] & 0x80:
             self._log(packet, "invalid packet", ok=False)
             return [Reply(self._error(ViscaError.SYNTAX))]
 
         header = packet[0]
+        self._controller = (header >> 4) & 0x07
         if header == 0x88:
             return self._broadcast(packet)
         target = header & 0x0F
@@ -546,9 +554,10 @@ class ViscaCamera:
     def _pt_reset(self, packet: bytes, cmd: int, args: bytes) -> List[Reply]:
         if args:
             raise ViscaError(ViscaError.SYNTAX, f"unsupported pan/tilt command {cmd:02X}")
-        self.state.stop_pan_tilt()
-        self._log(packet, "pan/tilt driver reset")
-        return self._done()
+        # Reinitializes the mechanism: end stops and back; completes when it is done.
+        self.state.reset_pan_tilt()
+        self._log(packet, "pan/tilt reset (calibration run)")
+        return self._done(after_motion=True, axes=PAN_TILT)
     # -------------------------------------------------------------- inquiries
     def _inquiry(self, packet: bytes, body: bytes) -> List[Reply]:
         key = bytes(body)
@@ -602,15 +611,18 @@ class ViscaCamera:
         return (VENDOR_ID.to_bytes(2, "big") + MODEL_ID.to_bytes(2, "big")
                 + ROM_VERSION.to_bytes(2, "big") + bytes([0x02])), "version"
     def _pan_tilt_status(self) -> bytes:
-        """Sony "Pan/Tilt Status Codes": initialized, operating/complete, limit bits."""
+        """Sony "Pan/Tilt Status Codes": initialization, operating/complete, limit bits."""
         s = self.state
-        status = 0x2000  # initialization completes
-        moving = (s.pan_velocity or s.tilt_velocity or s.pan_target is not None
-                  or s.tilt_target is not None)
-        if moving:
-            status |= 0x0400  # pan/tilt operating
-        elif self._pan_tilt_instructed:
-            status |= 0x0800  # pan/tilt operations complete
+        if s.calibrating:
+            status = 0x1000  # initializing (pan/tilt reset runs)
+        else:
+            status = 0x2000  # initialization completes
+            moving = (s.pan_velocity or s.tilt_velocity or s.pan_target is not None
+                      or s.tilt_target is not None)
+            if moving:
+                status |= 0x0400  # pan/tilt operating
+            elif self._pan_tilt_instructed:
+                status |= 0x0800  # pan/tilt operations complete
         if s.pan <= st.PAN_MIN:
             status |= 0x0001
         if s.pan >= st.PAN_MAX:

@@ -211,6 +211,15 @@ def test_sony_ip_wrong_message_type():
     assert [d[8:] for d in protocol.transport.sent] == [b"", b""]
 
 
+@pytest.mark.parametrize("length_delta", [-1, 1, None])
+def test_sony_ip_payload_length_must_match(length_delta):
+    protocol = sony_protocol()
+    packet = parse_hex("81 01 06 04 FF")
+    length = 0 if length_delta is None else len(packet) + length_delta
+    protocol.datagram_received(SONY_HEADER.pack(SONY_VISCA_COMMAND, length, 3) + packet, ("10.0.0.1", 1))
+    assert protocol.transport.sent == [SONY_HEADER.pack(SONY_CONTROL_REPLY, 2, 3) + parse_hex("0F 02")]
+
+
 def test_sony_ip_any_address_counts_as_camera_1():
     protocol = sony_protocol()
     protocol.datagram_received(sony(SONY_VISCA_COMMAND, 1, "83 01 06 04 FF"), ("10.0.0.1", 1))

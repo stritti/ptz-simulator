@@ -297,6 +297,8 @@ class PelcoCamera:
         # Positions beyond the end stops are clipped (the manual leaves the range of a
         # specific device to its own documentation).
         step = st.PAN_TILT_UNITS_PER_SPEED_STEP
+        if opcode in (CMD2_SET_PAN, CMD2_SET_TILT):
+            s.cancel_calibration()
         if opcode == CMD2_SET_PAN:
             s.pan_velocity = 0.0
             s.pan_target = (st.clamp(self._degrees(value) * st.UNITS_PER_DEGREE, st.PAN_MIN, st.PAN_MAX),

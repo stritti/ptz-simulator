@@ -83,10 +83,9 @@ class NdiPtzController:
     def _ntk_ptz_pan_tilt_speed(self, a) -> str:
         pan, tilt = self._num(a, "pan_speed", -1, 1), self._num(a, "tilt_speed", -1, 1)
         s = self.state
-        s.pan_target = s.tilt_target = None
         # NDI: positive pan speed moves left, i.e. towards negative pan.
-        s.pan_velocity = -pan * st.PAN_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP
-        s.tilt_velocity = tilt * st.TILT_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP
+        s.set_pan_tilt_velocity(-pan * st.PAN_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP,
+                                tilt * st.TILT_SPEED_MAX * st.PAN_TILT_UNITS_PER_SPEED_STEP)
         return "pan/tilt stop" if pan == tilt == 0 else f"pan/tilt speed {pan:+.2f} {tilt:+.2f}"
 
     # ---------------------------------------------------------------- zoom

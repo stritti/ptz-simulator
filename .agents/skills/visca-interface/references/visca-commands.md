@@ -32,7 +32,7 @@ the completion is sent once the axes of that command have reached the target).
 | Separate preset speed (01…32 hex) | `8x 01 7E 01 0B pp qq FF` |
 | Pan/tilt drive (VV pan speed, WW tilt speed, XX pan dir, YY tilt dir) | `8x 01 06 01 VV WW XX YY FF` |
 | Pan/tilt absolute / relative | `8x 01 06 02/03 VV WW 0Y0Y0Y0Y 0Z0Z0Z0Z FF` |
-| Home / reset | `8x 01 06 04 FF` / `8x 01 06 05 FF` |
+| Home / reset (calibration run, completes at the end) | `8x 01 06 04 FF` / `8x 01 06 05 FF` |
 | Command cancel (z = socket) | `8x 2z FF` |
 | IF_Clear | `8x 01 00 01 FF`, broadcast `88 01 00 01 FF` |
 | Address set (takes address w, answers `88 30 0w+1 FF`) | `88 30 0w FF` |
